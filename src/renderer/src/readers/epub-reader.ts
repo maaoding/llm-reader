@@ -276,9 +276,10 @@ function compactSearchExcerpt(value: string, expression: RegExp): string {
   return `${characters.slice(0, 80).join('')}${characters.length > 80 ? '…' : ''}`
 }
 
-function countSectionMatches(root: Element, expression: RegExp, limit: number): number {
+async function countSectionMatches(root: Element, expression: RegExp, limit: number, isCurrent: () => boolean): Promise<number> {
   const walker = root.ownerDocument.createTreeWalker(root, 4)
   let count = 0
+  let visited = 0
   let current = walker.nextNode()
   while (current) {
     expression.lastIndex = 0
@@ -287,6 +288,10 @@ function countSectionMatches(root: Element, expression: RegExp, limit: number): 
       count += 1
       if (count >= limit) return count
       match = expression.exec(current.textContent ?? '')
+    }
+    if (++visited % 250 === 0) {
+      await yieldSearchWork()
+      if (!isCurrent()) return 0
     }
     current = walker.nextNode()
   }
@@ -551,16 +556,16 @@ export class EpubReaderAdapter implements ReaderAdapter {
     }
   }
 
-  search(query: string): Promise<ReadonlyArray<ReaderSearchResult>> {
+  search(query: string, signal?: AbortSignal): Promise<ReadonlyArray<ReaderSearchResult>> {
+    if (signal?.aborted) return Promise.resolve([])
     const normalized = normalizeReaderSearchQuery(query)
     if (!normalized) {
       return Promise.reject(new Error(copy('reader.searchInvalid')))
     }
     const revision = ++this.searchRevision
-    const run = async (): Promise<ReadonlyArray<ReaderSearchResult>> => {
-      if (revision !== this.searchRevision) return []
-      return this.searchDocument(normalized, revision)
-    }
+    const book = this.book
+    const isCurrent = () => revision === this.searchRevision && this.book === book && !signal?.aborted
+    const run = () => this.searchDocument(normalized, isCurrent)
     const result = this.searchQueue.then(run, run)
     this.searchQueue = result.then(() => undefined, () => undefined)
     return result
@@ -568,38 +573,39 @@ export class EpubReaderAdapter implements ReaderAdapter {
 
   private async searchDocument(
     query: string,
-    revision: number
+    isCurrent: () => boolean
   ): Promise<ReadonlyArray<ReaderSearchResult>> {
+    if (!isCurrent()) return []
     const book = this.book
     if (!book) throw new Error(copy('reader.epubNotOpen'))
     const results: ReaderSearchResult[] = []
     const expression = literalSearchExpression(query)
     for (let index = 0; index < this.spineCount; index += 1) {
-      if (revision !== this.searchRevision || this.book !== book) return []
+      if (!isCurrent()) return []
       const section = book.spine.get(index) as unknown as SearchableEpubSection | null
       if (!section) continue
       try {
         await section.load(book.load.bind(book) as (path: string) => Promise<unknown>)
-        if (revision !== this.searchRevision || this.book !== book) return []
+        if (!isCurrent()) return []
         if (!section.contents) continue
         sanitizeContents({ content: section.contents } as Contents)
         section.contents.querySelectorAll('style,noscript,template').forEach((element) => element.remove())
         const remaining = READER_SEARCH_RESULT_LIMIT - results.length
-        const matchCount = countSectionMatches(section.contents, expression, remaining + 1)
-        const matches = matchCount <= remaining
-          ? section.find(query).slice(0, remaining)
-          : await boundedSectionMatches(
-              section,
-              expression,
-              remaining,
-              () => revision === this.searchRevision && this.book === book
-            )
+        // epub.js Section.find clips long nodes 75 UTF-16 units after the start of a hit.
+        // Build ranges directly if it would cut through the query.
+        const useRanges = query.length > 75 ||
+          await countSectionMatches(section.contents, expression, remaining + 1, isCurrent) > remaining
+        if (!isCurrent()) return []
+        const matches = useRanges
+          ? await boundedSectionMatches(section, expression, remaining, isCurrent)
+          : section.find(query).slice(0, remaining)
+        if (!isCurrent()) return []
         const title = this.relocationTitle(index, section.href)
         for (const match of matches) {
           if (!isEpubCfi(match.cfi)) continue
           results.push({
             anchor: match.cfi,
-            excerpt: compactSearchExcerpt(match.excerpt, expression),
+            excerpt: useRanges ? match.excerpt : compactSearchExcerpt(match.excerpt, expression),
             ...title
           })
           if (results.length >= READER_SEARCH_RESULT_LIMIT) return results
@@ -609,7 +615,7 @@ export class EpubReaderAdapter implements ReaderAdapter {
       }
       await yieldSearchWork()
     }
-    return revision === this.searchRevision && this.book === book ? results : []
+    return isCurrent() ? results : []
   }
 
   async goTo(anchor: string): Promise<void> {

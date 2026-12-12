@@ -37,6 +37,10 @@ function moveCodePoints(text: string, offset: number, count: number): number {
   return offset
 }
 
+function compactWhitespace(text: string): string {
+  return text.replace(/\s+/gu, ' ').trim()
+}
+
 export function searchExcerpt(text: string, startUtf16: number, endUtf16: number): string {
   // Only inspect the excerpt's neighborhood, even for many hits in a long paragraph.
   const matchEnd = Math.min(endUtf16, moveCodePoints(text, startUtf16, SEARCH_EXCERPT_LENGTH))
@@ -45,10 +49,7 @@ export function searchExcerpt(text: string, startUtf16: number, endUtf16: number
   const excerptStart = moveCodePoints(text, startUtf16, -Math.floor(surrounding / 2))
   const excerptEnd = moveCodePoints(text, excerptStart, SEARCH_EXCERPT_LENGTH)
   const adjustedStart = moveCodePoints(text, excerptEnd, -SEARCH_EXCERPT_LENGTH)
-  const excerpt = text
-    .slice(adjustedStart, excerptEnd)
-    .replace(/\s+/gu, ' ')
-    .trim()
+  const excerpt = compactWhitespace(text.slice(adjustedStart, excerptEnd))
   return `${adjustedStart > 0 ? '…' : ''}${excerpt}${excerptEnd < text.length ? '…' : ''}`
 }
 
@@ -57,12 +58,12 @@ export interface SearchExcerptSegment {
   hit: boolean
 }
 
-/**
- * 把摘录按命中词切成片段,供渲染层用 <mark> 标出匹配位置。
- * 摘录中的空白已被折叠,查询词可能因此匹配不到,此时原样返回单段。
- */
+/** Match the visible part of a hit after the same clipping and whitespace folding as searchExcerpt. */
 export function splitSearchExcerpt(excerpt: string, query: string): SearchExcerptSegment[] {
-  const normalized = query.trim()
+  const trimmed = query.trim()
+  const visible = trimmed.length > SEARCH_EXCERPT_LENGTH
+    ? trimmed.slice(0, moveCodePoints(trimmed, 0, SEARCH_EXCERPT_LENGTH)) : trimmed
+  const normalized = compactWhitespace(visible)
   if (normalized.length === 0) return [{ text: excerpt, hit: false }]
   const segments: SearchExcerptSegment[] = []
   let cursor = 0

@@ -127,7 +127,7 @@ export interface ReaderAdapter {
 
   open(bytes: Uint8Array, lastLocator?: string | null): Promise<ReaderDocumentInfo>
   destroy(): void
-  search(query: string): Promise<ReadonlyArray<ReaderSearchResult>>
+  search(query: string, signal?: AbortSignal): Promise<ReadonlyArray<ReaderSearchResult>>
   goTo(anchor: string): Promise<void>
   getSelection(): ReaderSource | null
   captureImageRegion?(source: PdfImageRegionSource, signal?: AbortSignal): Promise<string>

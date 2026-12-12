@@ -21,7 +21,7 @@ function finishedTurn(question: string, answer: string): BookSessionTurn {
   return { id: randomUUID(), action: 'ask', actionLabel: '提问', question, answer, model: 'fixture', status: 'completed' }
 }
 
-it('round-trips complete and interrupted answers across the old UTF-16 boundary and rejects excess input', () => {
+it('round-trips complete and interrupted answers across the old UTF-16 boundary and rejects excess input', async () => {
   const root = mkdtempSync(join(tmpdir(), 'reader-session-limits-'))
   let database = new AppDatabase(join(root, 'reader.sqlite'))
   try {
@@ -38,11 +38,11 @@ it('round-trips complete and interrupted answers across the old UTF-16 boundary 
     database = new AppDatabase(join(root, 'reader.sqlite'))
     expect(database.getBookSession(bookId)).toEqual(record)
     expect(database.getRecentBookSession(bookId, input.conversationId)).toEqual(record)
-    expect(database.searchRecentBookSessions('可检索尾部').matches[0].excerpt).toContain('📚可检索尾部')
+    expect((await database.searchRecentBookSessions('可检索尾部')).matches[0].excerpt).toContain('📚可检索尾部')
   } finally { database.close(); rmSync(root, { recursive: true, force: true }) }
 })
 
-it('searches retained questions, answers and identical book titles as literal text across restart', () => {
+it('searches retained questions, answers and identical book titles as literal text across restart', async () => {
   const root = mkdtempSync(join(tmpdir(), 'reader-session-search-'))
   let database = new AppDatabase(join(root, 'reader.sqlite'))
   try {
@@ -53,7 +53,7 @@ it('searches retained questions, answers and identical book titles as literal te
     database.upsertBookSession(question)
     database.upsertBookSession(answer)
     database.close(); database = new AppDatabase(join(root, 'reader.sqlite'))
-    const found = database.searchRecentBookSessions('中文 C++[编号]_%')
+    const found = await database.searchRecentBookSessions('中文 C++[编号]_%')
     expect(found.hasMore).toBe(false)
     expect(found.matches).toMatchObject([
       { bookId: secondBook, conversationId: answer.conversationId, title: '乙问题', matchField: 'answer', updatedAt: answer.updatedAt },
@@ -61,18 +61,42 @@ it('searches retained questions, answers and identical book titles as literal te
     ])
     expect(found.matches[0].excerpt).toMatch(/^….*中文 c\+\+\[编号\]_%.*…$/u)
     expect(found.matches[0]).not.toHaveProperty('turns')
-    expect(database.searchRecentBookSessions('会话样本').matches.map(({ bookId, matchField }) => [bookId, matchField]))
+    expect((await database.searchRecentBookSessions('会话样本')).matches.map(({ bookId, matchField }) => [bookId, matchField]))
       .toEqual([[secondBook, 'book'], [firstBook, 'book']])
-    expect(database.searchRecentBookSessions('只在草稿里的字词').matches).toEqual([])
+    expect((await database.searchRecentBookSessions('只在草稿里的字词')).matches).toEqual([])
 
     expect(database.deleteBookSession(secondBook, answer.conversationId)).toBe(true)
-    expect(database.searchRecentBookSessions('中文').matches.map(({ bookId }) => bookId)).toEqual([firstBook])
+    expect((await database.searchRecentBookSessions('中文')).matches.map(({ bookId }) => bookId)).toEqual([firstBook])
     database.connection.prepare('DELETE FROM books WHERE id = ?').run(firstBook)
-    expect(database.searchRecentBookSessions('中文').matches).toEqual([])
+    expect((await database.searchRecentBookSessions('中文')).matches).toEqual([])
   } finally { database.close(); rmSync(root, { recursive: true, force: true }) }
 })
 
-it('caps search results by recency and never includes evicted conversations', () => {
+it('cancels an in-progress history scan and rechecks hits when a book is removed between batches', async () => {
+  const database = new AppDatabase(':memory:')
+  try {
+    const books = Array.from({ length: 5 }, () => addBook(database))
+    for (const [index, id] of books.entries()) {
+      for (let i = 0; i < 20; i++) {
+        database.upsertBookSession({ ...session(id, index * 20 + i), turns: [
+          finishedTurn('旧问题', '共同词'), finishedTurn('新问题', '共同词'), finishedTurn('共同词', '末轮')
+        ] })
+      }
+    }
+    const controller = new AbortController()
+    const canceled = database.searchRecentBookSessions('共同词', controller.signal)
+    controller.abort()
+    expect(await canceled).toEqual({ matches: [], hasMore: false })
+    const pending = database.searchRecentBookSessions('共同词')
+    expect(database.deleteBook(books[4])).toBe(true)
+    const current = await pending
+    expect(current.hasMore).toBe(true)
+    expect(current.matches).toHaveLength(RECENT_BOOK_SESSION_SEARCH_LIMIT)
+    expect(current.matches.every((match) => match.bookId !== books[4] && match.matchField === 'question')).toBe(true)
+  } finally { database.close() }
+})
+
+it('caps search results by recency and never includes evicted conversations', async () => {
   const root = mkdtempSync(join(tmpdir(), 'reader-session-search-limit-'))
   const database = new AppDatabase(join(root, 'reader.sqlite'))
   try {
@@ -82,12 +106,12 @@ it('caps search results by recency and never includes evicted conversations', ()
       turns: [finishedTurn('共同词', index === 0 ? '只有淘汰记录里的字词' : '回答')]
     })))
     records.forEach((record) => database.upsertBookSession(record))
-    const result = database.searchRecentBookSessions('共同词')
+    const result = await database.searchRecentBookSessions('共同词')
     const retainedIds = records.filter((_, index) => index % 22 >= 2).reverse()
       .slice(0, RECENT_BOOK_SESSION_SEARCH_LIMIT).map((record) => record.conversationId)
     expect(result.hasMore).toBe(true)
     expect(result.matches.map((item) => item.conversationId)).toEqual(retainedIds)
-    expect(database.searchRecentBookSessions('只有淘汰记录里的字词').matches).toEqual([])
+    expect((await database.searchRecentBookSessions('只有淘汰记录里的字词')).matches).toEqual([])
   } finally { database.close(); rmSync(root, { recursive: true, force: true }) }
 })
 

@@ -894,6 +894,7 @@ export const COPY_KEYS = [
   'library.alreadyRemoved',
   'library.deleteFailed',
   'library.bookWriteFailed',
+  'library.recoveryPending',
   'bookDetails.title',
   'bookDetails.closeAria',
   'bookDetails.openAria',

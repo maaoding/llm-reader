@@ -110,6 +110,31 @@ it('restores interrupted deletions before commit and removes only owned temporar
   expect(Buffer.from((await library.readBook(book.id)).bytes).equals(bytes)).toBe(true)
 })
 
+it('keeps a locked staged book for retry and continues restoring other books', async () => {
+  const first = await library.importFromPath(source)
+  await fs.writeFile(source, '另一份正文')
+  const second = await library.importFromPath(source)
+  const staged = [first, second].map(({ book }) => ({
+    id: book.id, path: join(directory, database.getStoredBook(book.id)!.storedName),
+    temporary: join(directory, '.llm-delete-' + book.id + '.tmp')
+  }))
+  for (const item of staged) await fs.rename(item.path, item.temporary)
+  // Simulate a sharing violation on whichever file the OS enumerates first.
+  vi.mocked(rename).mockClear().mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EPERM' }))
+  expect(await library.recoverPendingFiles()).toBe(1)
+  const locked = staged.find((item) => item.temporary === vi.mocked(rename).mock.calls[0][0])!
+  const other = staged.find((item) => item !== locked)!
+  expect((await fs.readdir(directory)).sort()).toEqual([
+    '.llm-delete-' + locked.id + '.tmp', database.getStoredBook(other.id)!.storedName
+  ].sort())
+  await expect(library.readBook(other.id)).resolves.toMatchObject({ book: { id: other.id } })
+  expect(await library.recoverPendingFiles()).toBe(0)
+  expect(await library.recoverPendingFiles()).toBe(0)
+  expect((await fs.readFile(staged[0].path)).equals(bytes)).toBe(true)
+  expect(await fs.readFile(staged[1].path, 'utf8')).toBe('另一份正文')
+  expect(database.listBooks()).toHaveLength(2)
+})
+
 it('retries post-commit cleanup without deleting a later reimport of the same book', async () => {
   const { book } = await library.importFromPath(source)
   vi.mocked(rm).mockRejectedValueOnce(new Error('EBUSY'))

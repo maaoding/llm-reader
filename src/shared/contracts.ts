@@ -108,6 +108,7 @@ export const IPC_CHANNELS = {
   documentPrepare: 'document:prepare',
   documentCancel: 'document:cancel',
   documentSearch: 'document:search',
+  localSearchCancel: 'search:cancel-local',
   documentPreview: 'document:preview',
   documentPreviewCancel: 'document:preview-cancel',
   analysisRead: 'analysis:read',
@@ -994,7 +995,7 @@ export interface ReaderApi {
   updateInsightHistory(input: UpdateInsightHistoryInput): Promise<SavedInsight>
   getBookSession(bookId: string): Promise<BookSessionRecord | null>
   listRecentBookSessions(bookId: string): Promise<BookSessionSummary[]>
-  searchRecentBookSessions(query: string): Promise<BookSessionSearchResult>
+  searchRecentBookSessions(query: string, requestId?: string): Promise<BookSessionSearchResult>
   getRecentBookSession(input: { bookId: string; conversationId: string }): Promise<BookSessionRecord | null>
   saveBookSession(input: SaveBookSessionInput): Promise<BookSessionRecord>
   deleteBookSession(bookId: string, conversationId?: string): Promise<boolean>
@@ -1021,7 +1022,8 @@ export interface ReaderApi {
   getBookChapterNotes(input: BookChapterNotesInput): Promise<BookChapterNotesPage>
   prepareBookDocument(input: PrepareBookDocumentInput): Promise<BookAnalysisState>
   cancelBookDocument(bookId: string): Promise<void>
-  searchBookDocument(input: { bookId: string; query: string }): Promise<PreparedDocumentSearch>
+  searchBookDocument(input: { bookId: string; query: string; requestId?: string }): Promise<PreparedDocumentSearch>
+  cancelLocalSearch(requestId: string): Promise<void>
   previewBookPage(input: BookPagePreviewInput): Promise<BookPagePreview>
   cancelBookPagePreview(requestId: string): Promise<void>
   startBookAnalysis(input: StartBookAnalysisInput): Promise<BookAnalysisState>

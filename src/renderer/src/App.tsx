@@ -15,6 +15,7 @@ import { useSelectionToolbar } from './use-selection-toolbar'
 import { useProviderConnection, providerStatusLabel } from './use-provider-connection'
 import { useConversationRequests } from './use-conversation-requests'
 import { useReaderSearch } from './use-reader-search'
+import { focusSearchInput, isFindShortcut } from './search-shortcuts'
 import { ReaderSearchPanel } from './ReaderSearchPanel'
 import { useAppClose } from './use-app-close'
 import { useReadingFullscreen } from './use-reading-fullscreen'
@@ -174,6 +175,7 @@ export default function App(): ReactNode {
   const [leftPanelOpen, setLeftPanelOpen] = useState(false)
   const [libraryQuery, setLibraryQuery] = useState('')
   const libraryListRef = useRef<HTMLDivElement>(null)
+  const librarySearchRef = useRef<HTMLInputElement>(null)
   const [preparationBookId, setPreparationBookId] = useState<string | null>(null)
   const [guidedPreparation, setGuidedPreparation] = useState(false)
   const [pdfDisplayOpen, setPdfDisplayOpen] = useState(false)
@@ -777,7 +779,7 @@ export default function App(): ReactNode {
   const openSearchView = useCallback((): void => {
     if (!activeBookRef.current || !adapterRef.current) return
     selectLeftView('search')
-    searchInputRef.current?.focus()
+    focusSearchInput(searchInputRef.current)
   }, [searchInputRef, selectLeftView])
 
   const toggleLeftPanelView = useCallback((view: Exclude<LeftView, 'library'>): void => {
@@ -791,17 +793,20 @@ export default function App(): ReactNode {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (isHighlightEditorOpen()) return
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === 'f' &&
-        bookState === 'ready' &&
-        !settingsOpen &&
-        !assistantDialogOpen &&
-        !detailsBook
-      ) {
-        event.preventDefault()
-        openSearchView()
+      if (isHighlightEditorOpen() || event.isComposing || event.defaultPrevented) return
+      if (isFindShortcut(event)) {
+        if (document.querySelector('[aria-modal="true"]') || document.activeElement?.closest('[role="dialog"]')) return
+        if (page === 'reading' && bookState === 'ready') {
+          event.preventDefault()
+          openSearchView()
+          return
+        }
+        const input = page === 'library' ? librarySearchRef.current :
+          assistantDialogRef.current?.querySelector<HTMLInputElement>('input[type="search"]')
+        if (input) {
+          event.preventDefault()
+          focusSearchInput(input)
+        }
         return
       }
       if (event.key === 'Escape' && !isSelectPickerOpen(event.target) && !settingsOpen && !assistantDialogOpen && !detailsBook) {
@@ -811,7 +816,7 @@ export default function App(): ReactNode {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [assistantDialogOpen, bookState, detailsBook, isHighlightEditorOpen, openSearchView, settingsOpen])
+  }, [assistantDialogOpen, bookState, detailsBook, isHighlightEditorOpen, openSearchView, page, settingsOpen])
 
   const enqueueRequest = async (action: LlmAction, question: string, tabId: string, sourceSelection?: ReaderSource, replaceTurnId?: string): Promise<boolean> => {
     const cleanQuestion = question.trim()
@@ -1714,7 +1719,7 @@ export default function App(): ReactNode {
         </header>
 
         {page === 'library' && <header className="library-page-toolbar"><div><h1>{copy('workspace.library')}</h1><p>{copy('workspace.libraryCount', { count: books.length })}</p></div><label className="library-page-search"><Search size={17} /><input
-          data-testid="library-search"
+          ref={librarySearchRef} data-testid="library-search"
           type="search"
           aria-label={copy('workspace.librarySearch')}
           placeholder={copy('workspace.librarySearch')}

@@ -44,7 +44,8 @@ test('Ctrl+F searches EPUB, highlights navigation, preserves natural position an
   test.setTimeout(120_000)
   const workspace = await createE2eWorkspace('llm-reader-search-links-')
   const fixture = join(workspace.root, 'search-links.epub')
-  await createSearchLinksEpubFixture(fixture)
+  const longQuery = '读😀'.repeat(50)
+  await createSearchLinksEpubFixture(fixture, 0, longQuery)
   let application: ElectronApplication | undefined
 
   try {
@@ -58,6 +59,9 @@ test('Ctrl+F searches EPUB, highlights navigation, preserves natural position an
     await page.keyboard.press('Control+f')
     const input = page.getByTestId('reader-search-input')
     await expect(input).toBeFocused()
+    await input.fill(longQuery)
+    await input.press('Enter')
+    await expect(page.getByTestId('reader-search-result').locator('mark')).toHaveText('读😀'.repeat(40))
     await input.fill('SEARCHTOKEN')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('reader-search-result')).toHaveCount(2)
@@ -120,12 +124,92 @@ test('Ctrl+F searches EPUB, highlights navigation, preserves natural position an
   }
 })
 
+const searchProfiles = [['light', 1180, 800, 100], ['dark', 940, 600, 125]] as const
+
+async function setSearchProfile(application: ElectronApplication, page: Page, [theme, width, height, scale]: typeof searchProfiles[number]) {
+  await resizeWorkspace(application, page, width, height)
+  await page.getByTestId('settings-button').click()
+  await page.getByTestId('settings-nav-appearance').click()
+  await page.getByTestId(`theme-${theme}`).click()
+  await page.getByTestId(`scale-${scale}`).click()
+  await page.getByTestId('settings-close').click()
+  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-theme', theme)
+  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-interface-scale', String(scale))
+}
+
+test('keeps Ctrl+F in the current workspace or recent conversations popover', async () => {
+  const workspace = await createE2eWorkspace('llm-reader-find-shortcut-')
+  let application: ElectronApplication | undefined
+  try {
+    const fixture = join(workspace.root, '快捷搜索.txt')
+    await writeFile(fixture, '快捷搜索\n\n本书正文。', 'utf8')
+    const launched = await launchReader({ userData: workspace.userData, importPath: fixture })
+    application = launched.application
+    const { page } = launched
+    await showLibrary(page)
+    await page.getByTestId('book-item').first().click()
+    await expect(page.locator('.reader-document--txt')).toBeVisible()
+    for (const profile of searchProfiles) {
+      await setSearchProfile(application, page, profile)
+      const checkFocus = async (view: string, testId: string) => {
+        const input = page.getByTestId(testId)
+        await expect(input).toBeFocused()
+        await expect(input.locator('..')).toHaveCSS('outline-style', 'solid')
+        await expect(input).toHaveCSS('outline-style', 'none')
+        const directory = process.env.LLM_READER_VISUAL_DIR
+        if (directory) {
+          await mkdir(directory, { recursive: true })
+          await page.screenshot({ path: join(directory, `find-${view}-${profile[0]}.png`), animations: 'disabled', scale: 'css' })
+        }
+      }
+      await showLibrary(page)
+      await page.keyboard.press('Control+f')
+      const library = page.getByTestId('library-search')
+      await expect(library).toBeFocused()
+      await library.fill('快捷')
+      await page.keyboard.press('Control+f')
+      await page.keyboard.insertText('搜索')
+      await expect(library).toHaveValue('搜索')
+      await checkFocus('library', 'library-search')
+      await page.getByTestId('library-recent-conversations').click()
+      const recent = page.getByTestId('recent-conversation-query')
+      await recent.fill('旧关键词')
+      await page.keyboard.press('Control+f')
+      await page.keyboard.insertText('新关键词')
+      await expect(recent).toHaveValue('新关键词')
+      await checkFocus('recent', 'recent-conversation-query')
+      await recent.press('Escape')
+      await expect(library).toHaveValue('搜索')
+      await page.getByTestId('nav-archives').click()
+      await page.keyboard.press('Control+f')
+      await checkFocus('archives', 'insights-search-input')
+      await page.getByTestId('book-tab').click()
+      await page.getByTestId('workspace-tab-conversation').click()
+      await page.keyboard.press('Control+f')
+      await checkFocus('conversation', 'conversation-search-input')
+      await page.getByTestId('workspace-tab-notes').click()
+      await page.keyboard.press('Control+f')
+      await expect(page.getByTestId('app-shell')).toHaveAttribute('data-page', 'notes')
+      await enterReading(page)
+      await page.getByTestId('workspace-prepare').click()
+      await page.keyboard.press('Control+f')
+      await expect(page.getByTestId('book-preparation-dialog').locator(':focus')).toHaveCount(1)
+      await expect(page.getByTestId('reader-search')).toBeHidden()
+      await page.getByTestId('preparation-close').click()
+    }
+  } finally {
+    await cleanupE2eWorkspace(application, workspace.root)
+  }
+})
+
 test('caps literal TXT search results and refreshes queries across themes and scales', async () => {
   test.setTimeout(90_000)
   const workspace = await createE2eWorkspace('llm-reader-search-patterns-')
   const fixture = join(workspace.root, 'literal-search.txt')
   const query = '[Literal].+😀'
-  const texts = ['字面搜索样本', ...Array.from({ length: 250 }, (_, index) => `entry-${String(index).padStart(3, '0')}：${query}`), '最终目标：独立查询。']
+  const longQuery = '读😀'.repeat(50)
+  const texts = ['字面搜索样本', ...Array.from({ length: 250 }, (_, index) => `entry-${String(index).padStart(3, '0')}：${query}`),
+    `长查询：${longQuery}。`, '最终目标：独立查询。']
   let application: ElectronApplication | undefined
   try {
     await writeFile(fixture, texts.join('\n\n'), 'utf8')
@@ -135,18 +219,33 @@ test('caps literal TXT search results and refreshes queries across themes and sc
     await showLibrary(page)
     await page.getByTestId('book-item').first().click()
     await enterReading(page)
-    for (const [theme, width, height, scale] of [['light', 1180, 800, 100], ['dark', 940, 600, 125]] as const) {
-      await resizeWorkspace(application, page, width, height)
-      await page.getByTestId('settings-button').click()
-      await page.getByTestId('settings-nav-appearance').click()
-      await page.getByTestId(`theme-${theme}`).click()
-      await page.getByTestId(`scale-${scale}`).click()
-      await page.getByTestId('settings-close').click()
-      await expect(page.getByTestId('app-shell')).toHaveAttribute('data-theme', theme)
-      await expect(page.getByTestId('app-shell')).toHaveAttribute('data-interface-scale', String(scale))
+    for (const profile of searchProfiles) {
+      const [theme, width, height, scale] = profile
+      await setSearchProfile(application, page, profile)
       await page.keyboard.press('Control+f')
       const input = page.getByTestId('reader-search-input')
       await expect(input).toBeFocused()
+      // Cancel as soon as the button mounts, even on machines that finish the scan in a few ms.
+      await input.fill('最终目标')
+      const panel = page.getByTestId('reader-search')
+      await panel.evaluate((root) => {
+        const observer = new MutationObserver(() => {
+          const cancel = root.querySelector<HTMLButtonElement>('[data-testid="reader-search-cancel"]')
+          if (!cancel) return
+          observer.disconnect()
+          cancel.focus()
+          cancel.click()
+        })
+        observer.observe(root, { childList: true, subtree: true })
+      })
+      await input.press('Enter')
+      await expect(panel).toContainText('已取消本次查找')
+      await expect(input).toBeFocused()
+      await expect(input).toHaveValue('最终目标')
+      await expect(page.getByTestId('reader-search-result')).toHaveCount(0)
+      await input.fill(longQuery)
+      await input.press('Enter')
+      await expect(page.getByTestId('reader-search-result').locator('mark')).toHaveText('读😀'.repeat(40))
       await input.fill(query.toUpperCase())
       await input.press('Enter')
       const results = page.getByTestId('reader-search-result')
@@ -154,7 +253,9 @@ test('caps literal TXT search results and refreshes queries across themes and sc
       await expect(results.first()).toContainText('entry-000')
       await expect(results.last()).toContainText('entry-199')
       await expect(results.first().locator('mark')).toHaveText(query)
-      await input.fill('最终目标')
+      await page.keyboard.press('Control+f')
+      await page.keyboard.insertText('最终目标')
+      await expect(input).toHaveValue('最终目标')
       await input.press('Enter')
       await expect(results).toHaveCount(1)
       await expect(results.first()).toContainText('最终目标：独立查询。')

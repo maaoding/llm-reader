@@ -401,16 +401,15 @@ export class TextReaderAdapter implements ReaderAdapter {
     this.host.style.position = this.originalPosition
   }
 
-  search(query: string): Promise<ReadonlyArray<ReaderSearchResult>> {
+  search(query: string, signal?: AbortSignal): Promise<ReadonlyArray<ReaderSearchResult>> {
+    if (signal?.aborted) return Promise.resolve([])
     const normalized = normalizeReaderSearchQuery(query)
     if (!normalized) {
       return Promise.reject(new Error(copy('reader.searchInvalid')))
     }
     const revision = ++this.searchRevision
-    const run = async (): Promise<ReadonlyArray<ReaderSearchResult>> => {
-      if (revision !== this.searchRevision) return []
-      return this.searchDocument(normalized, revision)
-    }
+    const isCurrent = () => revision === this.searchRevision && !signal?.aborted
+    const run = () => this.searchDocument(normalized, isCurrent)
     const result = this.searchQueue.then(run, run)
     this.searchQueue = result.then(() => undefined, () => undefined)
     return result
@@ -418,12 +417,12 @@ export class TextReaderAdapter implements ReaderAdapter {
 
   private async searchDocument(
     query: string,
-    revision: number
+    isCurrent: () => boolean
   ): Promise<ReadonlyArray<ReaderSearchResult>> {
+    if (!isCurrent()) return []
     const results: ReaderSearchResult[] = []
     const expression = literalSearchExpression(query)
     for (let paragraphIndex = 0; paragraphIndex < this.paragraphs.length; paragraphIndex += 1) {
-      if (revision !== this.searchRevision) return []
       const paragraph = this.paragraphs[paragraphIndex]
       const searchText = paragraph.markdown?.visibleText ?? paragraph.text
       expression.lastIndex = 0
@@ -453,9 +452,10 @@ export class TextReaderAdapter implements ReaderAdapter {
       }
       if (paragraphIndex > 0 && paragraphIndex % 120 === 0) {
         await yieldSearchWork()
+        if (!isCurrent()) return []
       }
     }
-    return revision === this.searchRevision ? results : []
+    return results
   }
 
   async goTo(anchor: string): Promise<void> {

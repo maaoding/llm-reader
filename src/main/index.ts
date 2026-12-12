@@ -114,7 +114,7 @@ async function initialize(): Promise<void> {
   const libraryData = storage.directory
   database = new AppDatabase(join(libraryData, 'reader.sqlite3'))
   library = new LibraryService(database, join(libraryData, 'library'))
-  await library.recoverPendingFiles()
+  const pendingBooks = await library.recoverPendingFiles()
   provider = new ProviderService(
     database,
     new ElectronKeyProtector(),
@@ -145,6 +145,7 @@ async function initialize(): Promise<void> {
   }
   await openWindow()
   if (storage.rolledBack) void dialog.showMessageBox({ type: 'warning', message: copy('backup.rolledBack') })
+  if (pendingBooks) void dialog.showMessageBox({ type: 'warning', message: copy('library.recoveryPending') })
 }
 
 // A restore changes the selected store for this user-data directory. A second

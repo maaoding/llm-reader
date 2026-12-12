@@ -26,6 +26,15 @@ it('searches cached OCR literally, handles Unicode and returns the actual page',
   expect(await store.searchDocument(bookId, '不存在')).toEqual({ available: true, results: [] })
 })
 
+it('discards an interrupted OCR scan at a yield without affecting a later query', async () => {
+  const { store, bookId } = prepared(Array.from({ length: 40 }, (_, index) => '页内目标 ' + index))
+  const controller = new AbortController()
+  const pending = store.searchDocument(bookId, '目标', controller.signal)
+  controller.abort()
+  expect((await pending).results).toEqual([])
+  expect((await store.searchDocument(bookId, '目标')).results).toHaveLength(40)
+})
+
 it('bounds results and rejects missing, incomplete or outdated prepared text', async () => {
   const { store, database, bookId } = prepared(['测试 '.repeat(250)])
   expect((await store.searchDocument(bookId, '测试')).results).toHaveLength(200)

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { deferred } from './support/deferred'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CONVERSATION_COPY_MAX_LENGTH, CONVERSATION_EXPORT_MAX_LENGTH, HIGHLIGHT_EXPORT_MAX_COUNT, IPC_CHANNELS, RECENT_BOOK_SESSION_QUERY_LIMIT } from '../../src/shared/contracts'
@@ -49,10 +50,11 @@ function register(bookImporter: {
   isBusy: () => boolean
   importPaths: (paths: ReadonlyArray<string>) => Promise<unknown>
   cancel: () => void
-}, extras: { library?: unknown; llm?: unknown; storage?: unknown; database?: unknown; knowledge?: unknown; semantic?: unknown } = {}): void {
+}, extras: { library?: unknown; llm?: unknown; storage?: unknown; database?: unknown; knowledge?: unknown; semantic?: unknown; analysis?: unknown } = {}): void {
   registerIpcHandlers({
     window: {
       webContents: { id: 17 },
+      once: vi.fn(),
       minimize: vi.fn(),
       maximize: vi.fn(),
       unmaximize: vi.fn(),
@@ -69,6 +71,7 @@ function register(bookImporter: {
     database: extras.database,
     knowledge: extras.knowledge,
     semantic: extras.semantic,
+    analysis: extras.analysis,
     allowedRendererOrigins: new Set<string>(),
     readingWindow: {
       reserveAssistantWindow: electronMocks.reserveAssistant,
@@ -119,7 +122,37 @@ describe('book import IPC', () => {
     }
     expect(searchRecentBookSessions).not.toHaveBeenCalled()
     await expect(handler(trustedEvent(), ' 中文 C++[1]_% ')).resolves.toEqual(response)
-    expect(searchRecentBookSessions).toHaveBeenCalledExactlyOnceWith('中文 C++[1]_%')
+    expect(searchRecentBookSessions).toHaveBeenCalledExactlyOnceWith('中文 C++[1]_%', expect.any(AbortSignal))
+  })
+
+  it('aborts only the matching local scan and rejects invalid or untrusted cancellations', async () => {
+    const pending = deferred<void>()
+    const sessions = vi.fn<(query: string, signal: AbortSignal) => Promise<void>>(() => pending.promise)
+    const document = vi.fn<(book: string, query: string, signal: AbortSignal) => Promise<void>>(() => pending.promise)
+    register({ isBusy: () => false, importPaths: vi.fn(), cancel: vi.fn() }, {
+      library: { searchRecentBookSessions: sessions }, analysis: { store: { searchDocument: document } }
+    })
+    const search = electronMocks.handlers.get(IPC_CHANNELS.sessionsSearchRecent)!
+    const pdf = electronMocks.handlers.get(IPC_CHANNELS.documentSearch)!
+    const cancel = electronMocks.handlers.get(IPC_CHANNELS.localSearchCancel)!
+    const oldId = randomUUID(), currentId = randomUUID(), pdfId = randomUUID()
+    const old = search(trustedEvent(), '旧查询', oldId)
+    const current = search(trustedEvent(), '新查询', currentId)
+    const prepared = pdf(trustedEvent(), { bookId: randomUUID(), query: '正文', requestId: pdfId })
+    expect(sessions.mock.calls[0][1].aborted).toBe(true)
+    await expect(search(trustedEvent(), '非法', 'wrong-id')).rejects.toThrow('[INVALID_INPUT]')
+    await expect(pdf(trustedEvent(), { bookId: randomUUID(), query: '正文', requestId: 1 })).rejects.toThrow('[INVALID_INPUT]')
+    await expect(cancel({ sender: { id: 18 } }, currentId)).rejects.toThrow('[UNTRUSTED_SENDER]')
+    await expect(cancel(trustedEvent(), undefined)).rejects.toThrow('[INVALID_INPUT]')
+    await cancel(trustedEvent(), oldId)
+    expect(sessions.mock.calls[1][1].aborted).toBe(false)
+    await cancel(trustedEvent(), currentId)
+    expect(sessions.mock.calls[1][1].aborted).toBe(true)
+    expect(document.mock.calls[0][2].aborted).toBe(false)
+    await cancel(trustedEvent(), pdfId)
+    expect(document.mock.calls[0][2].aborted).toBe(true)
+    pending.resolve()
+    await Promise.all([old, current, prepared])
   })
 
   it('validates annotation updates at the trusted window and storage boundary', async () => {

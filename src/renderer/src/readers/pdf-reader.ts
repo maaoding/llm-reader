@@ -426,23 +426,25 @@ export class PdfReaderAdapter implements ReaderAdapter {
     }
   }
 
-  async search(query: string): Promise<ReadonlyArray<ReaderSearchResult>> {
+  async search(query: string, signal?: AbortSignal): Promise<ReadonlyArray<ReaderSearchResult>> {
+    if (signal?.aborted) return []
     const normalized = normalizeReaderSearchQuery(query)
     if (!normalized) throw new Error(copy('reader.searchInvalid'))
     const revision = ++this.searchRevision
+    const isCurrent = () => revision === this.searchRevision && !signal?.aborted
     const results: ReaderSearchResult[] = []
     const expression = literalSearchExpression(normalized)
     let hasText = false
     for (const page of this.pages) {
-      if (revision !== this.searchRevision) return []
+      if (!isCurrent()) return []
       if (!page.textModel) {
         try {
           await this.indexPageText(page)
         } catch (error) {
-          if (revision !== this.searchRevision) return []
+          if (!isCurrent()) return []
           throw error
         }
-        if (revision !== this.searchRevision) return []
+        if (!isCurrent()) return []
       }
       const model = page.textModel
       if (model && model.rawLength > 0) {
@@ -470,7 +472,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
       }
       if (page.pageNumber % 20 === 0) await yieldSearchWork()
     }
-    if (revision !== this.searchRevision) return []
+    if (!isCurrent()) return []
     if (!hasText) throw new Error(copy('reader.pdfSearchUnavailable'))
     return results
   }

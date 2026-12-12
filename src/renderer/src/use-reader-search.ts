@@ -6,6 +6,8 @@ import { normalizeReaderSearchQuery } from '@shared/reader-search'
 import { passagePage } from './passage-locations'
 import type { ReaderAdapter, ReaderSearchResult } from './readers'
 import { readableError } from './readable-error'
+import { runCancellableSearch } from './cancellable-search'
+import { focusSearchInput } from './search-shortcuts'
 
 interface ReaderSearchOptions {
   adapterRef: RefObject<ReaderAdapter | null>
@@ -18,14 +20,18 @@ interface ReaderSearchOptions {
 
 export type ReaderSearchMode = 'text' | 'semantic'
 
-async function fullTextSearch(adapter: ReaderAdapter, bookId: string, query: string, isCurrent: () => boolean): Promise<ReadonlyArray<ReaderSearchResult>> {
-  const prepared = adapter.format === 'pdf' ? await window.readerApi.searchBookDocument({ bookId, query }) : null
+async function fullTextSearch(
+  adapter: ReaderAdapter, bookId: string, query: string, signal: AbortSignal, isCurrent: () => boolean
+): Promise<ReadonlyArray<ReaderSearchResult>> {
+  const prepared = adapter.format === 'pdf'
+    ? await runCancellableSearch(signal, (requestId) => window.readerApi.searchBookDocument({ bookId, query, requestId }))
+    : null
   if (!isCurrent()) return []
   return prepared?.available
     ? prepared.results.map((result): ReaderSearchResult => ({
       ...result, chapterTitleCopy: { key: 'knowledge.pdfPage', page: pdfPageFromLocator(result.anchor) }
     }))
-    : adapter.search(query)
+    : adapter.search(query, signal)
 }
 
 export function useReaderSearch({
@@ -41,16 +47,13 @@ export function useReaderSearch({
   const [fallbackReason, setFallbackReason] = useState<SemanticSearchFallbackReason | null>(null)
   const [searchNotice, setSearchNotice] = useState<'canceled' | 'changed' | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const sequenceRef = useRef(0)
-  const semanticRequest = useRef<string | null>(null)
+  const activeSearch = useRef<AbortController | null>(null)
   const revision = useRef({ settingsVersion, documentJobId, indexStatus })
   const wasVisible = useRef(visible)
 
   const invalidateSearch = useCallback((): void => {
-    sequenceRef.current += 1
-    const requestId = semanticRequest.current
-    semanticRequest.current = null
-    if (requestId) void window.readerApi.cancelSemanticSearch(requestId).catch(() => undefined)
+    activeSearch.current?.abort()
+    activeSearch.current = null
   }, [])
   const resetSearch = useCallback((keepQuery = false): void => {
     invalidateSearch()
@@ -77,13 +80,11 @@ export function useReaderSearch({
     }
   }, [documentJobId, indexStatus, resetSearch, searchMode, settingsVersion])
   useLayoutEffect(() => {
-    if (wasVisible.current && !visible && searchMode === 'semantic' && searchState === 'searching') resetSearch(true)
+    if (wasVisible.current && !visible && searchState === 'searching') resetSearch(true)
     wasVisible.current = visible
-  }, [resetSearch, searchMode, searchState, visible])
-  useEffect(() => {
-    if (!visible) return undefined
-    const frame = window.requestAnimationFrame(() => searchInputRef.current?.focus())
-    return () => window.cancelAnimationFrame(frame)
+  }, [resetSearch, searchState, visible])
+  useLayoutEffect(() => {
+    if (visible) focusSearchInput(searchInputRef.current)
   }, [visible])
 
   const runSearch = useCallback(async (value: string): Promise<void> => {
@@ -97,17 +98,17 @@ export function useReaderSearch({
     const adapter = adapterRef.current
     const bookId = activeBookRef.current?.id
     if (!adapter || !bookId) return
-    const sequence = sequenceRef.current
-    const isCurrent = (): boolean => sequence === sequenceRef.current && adapterRef.current === adapter && activeBookRef.current?.id === bookId
+    const controller = new AbortController()
+    activeSearch.current = controller
+    const { signal } = controller
+    const isCurrent = (): boolean => !signal.aborted && adapterRef.current === adapter && activeBookRef.current?.id === bookId
     setSearchState('searching')
     setResultMode(searchMode)
     try {
       if (searchMode === 'semantic') {
-        const requestId = crypto.randomUUID()
-        semanticRequest.current = requestId
-        const response = await window.readerApi.searchBookSemantically({ bookId, query, requestId }).finally(() => {
-          if (semanticRequest.current === requestId) semanticRequest.current = null
-        })
+        const response = await runCancellableSearch(signal,
+          (requestId) => window.readerApi.searchBookSemantically({ bookId, query, requestId }),
+          window.readerApi.cancelSemanticSearch)
         if (!isCurrent()) return
         if (response.status === 'canceled') {
           resetSearch(true)
@@ -125,7 +126,7 @@ export function useReaderSearch({
         setFallbackReason(response.reason)
         setResultMode('text')
       }
-      const results = await fullTextSearch(adapter, bookId, query, isCurrent)
+      const results = await fullTextSearch(adapter, bookId, query, signal, isCurrent)
       if (!isCurrent()) return
       setSearchResults(results)
       setExecutedSearchQuery(query)
@@ -136,6 +137,8 @@ export function useReaderSearch({
       setExecutedSearchQuery('')
       setSearchState('error')
       setSearchError(readableError(error, copy('reader.searchFailed')))
+    } finally {
+      if (activeSearch.current === controller) activeSearch.current = null
     }
   }, [activeBookRef, adapterRef, resetSearch, searchMode])
 
@@ -154,6 +157,7 @@ export function useReaderSearch({
   const cancelSearch = (): void => {
     resetSearch(true)
     setSearchNotice('canceled')
+    searchInputRef.current?.focus({ preventScroll: true })
   }
 
   const submitSearch = useCallback((event: FormEvent<HTMLFormElement>): void => {

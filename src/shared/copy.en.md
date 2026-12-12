@@ -818,6 +818,7 @@
 | library.alreadyRemoved | This book is no longer in the library. |
 | library.deleteFailed | Could not delete the book. |
 | library.bookWriteFailed | Could not save the complete book. Check disk space and write access to the library, then try again. |
+| library.recoveryPending | Some books could not be restored. You can still read other books. Close any apps using the files, check the library folder permissions, then restart the app to retry. |
 | bookDetails.title | Book details |
 | bookDetails.closeAria | Close book details |
 | bookDetails.openAria | View details of “{title}” |

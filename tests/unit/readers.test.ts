@@ -736,6 +736,24 @@ describe('EPUB adapter safety utilities', () => {
 })
 
 describe('splitSearchExcerpt', () => {
+  it('highlights the visible part of a long match without marking the ellipses', async () => {
+    const { searchExcerpt, splitSearchExcerpt } = await import('../../src/renderer/src/readers/search')
+    const query = '读😀'.repeat(50)
+    const excerpt = searchExcerpt(`前${query}后`, 1, 1 + query.length)
+    expect(splitSearchExcerpt(excerpt, query)).toEqual([
+      { text: '…', hit: false }, { text: '读😀'.repeat(40), hit: true }, { text: '…', hit: false }
+    ])
+  })
+
+  it('highlights a literal match after the excerpt collapses whitespace', async () => {
+    const { searchExcerpt, splitSearchExcerpt } = await import('../../src/renderer/src/readers/search')
+    const query = 'C++  [符号]'
+    const excerpt = searchExcerpt(`前${query}后`, 1, 1 + query.length)
+    expect(splitSearchExcerpt(excerpt, query)).toEqual([
+      { text: '前', hit: false }, { text: 'C++ [符号]', hit: true }, { text: '后', hit: false }
+    ])
+  })
+
   it('splits an excerpt around case-insensitive query hits', async () => {
     const { splitSearchExcerpt } = await import('../../src/renderer/src/readers/search')
     expect(splitSearchExcerpt('读书的边界在于边界感', '边界')).toEqual([

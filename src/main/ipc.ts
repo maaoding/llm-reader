@@ -34,6 +34,7 @@ import {
   startSemanticIndexSchema,
   bookIdSchema,
   bookDocumentSearchSchema,
+  localSearchRequestIdSchema,
   semanticSearchSchema,
   bookPagePreviewSchema,
   bookOcrPageSchema,
@@ -155,6 +156,24 @@ function handle(
 }
 
 export function registerIpcHandlers(dependencies: IpcDependencies): void {
+  // The two panels can search concurrently. A late cancellation only owns its own request.
+  const searches = new Map<'sessions' | 'document', { id: string | undefined; controller: AbortController }>()
+  async function runSearch<T>(
+    kind: 'sessions' | 'document', id: string | undefined, run: (signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    searches.get(kind)?.controller.abort()
+    const request = { id, controller: new AbortController() }
+    searches.set(kind, request)
+    try { return await run(request.controller.signal) }
+    finally { if (searches.get(kind) === request) searches.delete(kind) }
+  }
+  dependencies.window.once('closed', () => {
+    for (const request of searches.values()) request.controller.abort()
+  })
+  handle(IPC_CHANNELS.localSearchCancel, dependencies, (_event, value) => {
+    const id = parse(localSearchRequestIdSchema, value)
+    for (const request of searches.values()) if (request.id === id) request.controller.abort()
+  })
   const storageBusy = (): boolean => Boolean(
     (activeCalls.get(dependencies)?.size ?? 0) > 1 || dependencies.bookImporter.isBusy() ||
     dependencies.llm.isBusy || dependencies.analysis?.isBusy || dependencies.semantic?.isBusy || dependencies.documents?.isBusy
@@ -355,7 +374,11 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
     return { canceled: false, fileName: await dependencies.library.exportWorkbench(id, result.filePath) }
   })
   handle(IPC_CHANNELS.sessionsRecent, dependencies, (_event, value) => dependencies.library.listRecentBookSessions(parse(bookIdSchema, value)))
-  handle(IPC_CHANNELS.sessionsSearchRecent, dependencies, (_event, value) => dependencies.library.searchRecentBookSessions(parse(recentBookSessionQuerySchema, value)))
+  handle(IPC_CHANNELS.sessionsSearchRecent, dependencies, (_event, value, requestId) => {
+    const query = parse(recentBookSessionQuerySchema, value)
+    const id = parse(localSearchRequestIdSchema.optional(), requestId)
+    return runSearch('sessions', id, (signal) => dependencies.library.searchRecentBookSessions(query, signal))
+  })
   handle(IPC_CHANNELS.sessionsReadRecent, dependencies, (_event, value) => dependencies.library.getRecentBookSession(parse(recentBookSessionSchema, value)))
   handle(IPC_CHANNELS.sessionsSave, dependencies, (_event, value) =>
     dependencies.library.saveBookSession(parse(bookSessionSchema, value))
@@ -439,7 +462,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
     handle(IPC_CHANNELS.analysisGet, dependencies, (_event, value) => analysis.state(parse(bookIdSchema, value)))
     handle(IPC_CHANNELS.documentSearch, dependencies, (_event, value) => {
       const input = parse(bookDocumentSearchSchema, value)
-      return analysis.store.searchDocument(input.bookId, input.query)
+      return runSearch('document', input.requestId, (signal) => analysis.store.searchDocument(input.bookId, input.query, signal))
     })
     handle(IPC_CHANNELS.notesIndex, dependencies, (_event, value) => analysis.store.notesIndex(parse(bookIdSchema, value)))
     handle(IPC_CHANNELS.notesChapter, dependencies, (_event, value) => analysis.store.chapterNotes(parse(bookChapterNotesSchema, value)))

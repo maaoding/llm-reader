@@ -26,7 +26,13 @@ export function ReaderSearchPanel({ search, onNavigate, uiLanguage }: {
     searchQuery, searchInputRef, searchMode, resultMode, fallbackReason, searchNotice, searchState, searchError,
     searchResults, executedSearchQuery, setSearchMode, setSearchQuery, submitSearch, cancelSearch
   } = search
-  return <div className="reader-search" data-testid="reader-search" aria-label={copy('reader.searchTitle')}>
+  return <div className="reader-search" data-testid="reader-search" aria-label={copy('reader.searchTitle')}
+    onKeyDown={(event) => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || searchState !== 'searching') return
+      event.preventDefault()
+      event.stopPropagation()
+      cancelSearch()
+    }}>
     <div className="reader-search-heading"><h2>{copy('reader.searchTitle')}</h2></div>
     <div className="reader-search-modes" role="group" aria-label={copy('reader.searchModeAria')}>
       <button type="button" data-testid="reader-search-text-mode" aria-pressed={searchMode === 'text'}

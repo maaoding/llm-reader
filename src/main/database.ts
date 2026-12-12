@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { setImmediate as yieldToMain } from 'node:timers/promises'
 import { RECENT_BOOK_SESSION_LIMIT, RECENT_BOOK_SESSION_SEARCH_LIMIT, type BookSessionSearchMatch, type BookSessionSearchResult, type BookSessionSummary } from '@shared/contracts'
 import type {
   ArchivedChatMessage,
@@ -695,6 +696,8 @@ export interface StoredBook extends BookRecord {
 }
 
 export class AppDatabase {
+  private sessionSearchRevision = 0
+
   /** Only sources emitted by the main-process answer pipeline can grant browser access. */
   recordWebSources(bookId: string, urls: string[]): void {
     if (!this.getStoredBook(bookId)) return
@@ -812,6 +815,7 @@ export class AppDatabase {
 
   deleteBook(id: string): boolean {
     const result = this.connection.prepare('DELETE FROM books WHERE id = ?').run(id)
+    if (result.changes) this.sessionSearchRevision++
     return result.changes > 0
   }
 
@@ -820,6 +824,7 @@ export class AppDatabase {
       .prepare('UPDATE books SET title = ?, author = ? WHERE id = ?')
       .run(title, author, id)
     if (result.changes === 0) return null
+    this.sessionSearchRevision++
     const row = asBookRow(this.connection.prepare('SELECT * FROM books WHERE id = ?').get(id))
     return row ? mapBook(row) : null
   }
@@ -1007,13 +1012,15 @@ export class AppDatabase {
     return rows.map((row) => ({ conversationId: String(row.conversation_id), scope: row.scope as 'selection' | 'book', title: String(row.title), turnCount: Number(row.turn_count), updatedAt: String(row.updated_at) }))
   }
 
-  searchRecentBookSessions(query: string): BookSessionSearchResult {
-    // instr() treats brackets, percent signs and other punctuation as ordinary text.
+  async searchRecentBookSessions(query: string, signal?: AbortSignal): Promise<BookSessionSearchResult> {
+    if (signal?.aborted) return { matches: [], hasMore: false }
+    // Keep each turn in SQLite's binary JSON representation while inspecting both
+    // fields. instr() treats brackets, percent signs and other punctuation literally.
     const search = this.connection.prepare(`
       WITH candidate AS MATERIALIZED (
         SELECT h.rowid AS session_row, h.updated_at, b.title AS book_title,
           CASE WHEN instr(lower(b.title), lower($query)) > 0 THEN -1
-            ELSE (SELECT turn.key FROM json_each(h.turns_json) AS turn
+            ELSE (SELECT turn.key FROM jsonb_each(h.turns_json) AS turn
               WHERE instr(lower(json_extract(turn.value, '$.question')), lower($query)) > 0
                  OR instr(lower(json_extract(turn.value, '$.answer')), lower($query)) > 0
               ORDER BY turn.key DESC LIMIT 1)
@@ -1044,11 +1051,28 @@ export class AppDatabase {
         CASE WHEN length(match_text) >= match_start + length($query) + 48 THEN '…' ELSE '' END AS excerpt
       FROM positions
     `)
-    // Sort identifiers first and stop reading conversation bodies once the result limit is reached.
+    // Snapshot identifiers only. Do not keep a SQLite cursor open across IPC turns.
     const newest = this.connection.prepare('SELECT rowid FROM book_session_history ORDER BY updated_at DESC, rowid DESC')
     const matches: BookSessionSearchMatch[] = []
-    for (const { rowid } of newest.iterate()) {
-      const row = search.get({ query, rowId: rowid })
+    let revision = this.sessionSearchRevision
+    let rows = newest.all()
+    let index = 0
+    let deadline = performance.now() + 4
+    while (index < rows.length) {
+      if (index > 0 && (index % 32 === 0 || performance.now() >= deadline)) {
+        await yieldToMain()
+        if (signal?.aborted || !this.connection.isOpen) return { matches: [], hasMore: false }
+        // A save can reorder or evict hits, and SQLite can reuse deleted rowids.
+        if (revision !== this.sessionSearchRevision) {
+          revision = this.sessionSearchRevision
+          rows = newest.all()
+          matches.length = 0
+          index = 0
+        }
+        deadline = performance.now() + 4
+        if (!rows.length) break
+      }
+      const row = search.get({ query, rowId: rows[index++].rowid })
       if (!row) continue
       if (matches.length === RECENT_BOOK_SESSION_SEARCH_LIMIT) return { matches, hasMore: true }
       matches.push({
@@ -1108,6 +1132,7 @@ export class AppDatabase {
       )`).run(record.bookId, record.conversationId, record.bookId, record.conversationId, RECENT_BOOK_SESSION_LIMIT - Number(hasContent))
       this.connection.exec('COMMIT')
     } catch (error) { this.connection.exec('ROLLBACK'); throw error }
+    this.sessionSearchRevision++
     return record
   }
 
@@ -1118,6 +1143,7 @@ export class AppDatabase {
       const current = this.connection.prepare('DELETE FROM book_sessions WHERE book_id = ? AND conversation_id = ?').run(bookId, conversationId)
       const history = this.connection.prepare('DELETE FROM book_session_history WHERE book_id = ? AND conversation_id = ?').run(bookId, conversationId)
       this.connection.exec('COMMIT')
+      if (history.changes) this.sessionSearchRevision++
       return current.changes > 0 || history.changes > 0
     } catch (error) { this.connection.exec('ROLLBACK'); throw error }
   }

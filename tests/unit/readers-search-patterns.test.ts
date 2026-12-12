@@ -103,6 +103,38 @@ async function epubReader(chapters: string[][]) {
   return { adapter, sections }
 }
 
+it.each(['txt', 'pdf'] as const)('stops scanning %s on cancellation and discards partial matches', async (format) => {
+  const rows = ['目标', ...Array<string>(format === 'txt' ? 360 : 60).fill('普通段落'), '目标']
+  const adapter = format === 'txt' ? await textReader(rows) : await pdfReader(rows)
+  // Finish the PDF reader's independent background text indexing before counting search yields.
+  if (format === 'pdf') await adapter.search('预热')
+  const controller = new AbortController()
+  vi.mocked(yieldSearchWork).mockClear().mockImplementationOnce(async () => controller.abort())
+  expect(await adapter.search('目标', controller.signal)).toEqual([])
+  expect(yieldSearchWork).toHaveBeenCalledTimes(1)
+  expect(await adapter.search('目标')).toHaveLength(2)
+})
+
+it('unloads an EPUB section canceled during load without searching it or loading the next one', async () => {
+  const { adapter, sections } = await epubReader([['目标'], ['目标']])
+  const controller = new AbortController()
+  sections[0].load.mockImplementationOnce(async () => { controller.abort() })
+  expect(await adapter.search('目标', controller.signal)).toEqual([])
+  expect(sections[0].unload).toHaveBeenCalledOnce()
+  expect(sections[0].find).not.toHaveBeenCalled()
+  expect(sections[1].load).not.toHaveBeenCalled()
+  expect(await adapter.search('目标')).toHaveLength(2)
+})
+
+it('stops the EPUB match count inside a long chapter before calling find', async () => {
+  const { adapter, sections } = await epubReader([[...Array<string>(600).fill('正文'), '目标']])
+  const controller = new AbortController()
+  vi.mocked(yieldSearchWork).mockImplementationOnce(async () => controller.abort())
+  expect(await adapter.search('目标', controller.signal)).toEqual([])
+  expect(sections[0].find).not.toHaveBeenCalled()
+  expect(sections[0].unload).toHaveBeenCalledOnce()
+})
+
 it('constructs one application query pattern for 5,000 TXT paragraphs', async () => {
   const adapter = await textReader(Array.from({ length: 5_000 }, (_, index) => `普通段落😀 ${index}`))
   expect(await adapter.search('未出现.+[词]😀')).toEqual([])
@@ -204,6 +236,14 @@ it('resets the EPUB pattern between chapter scans and compacted excerpts', async
   expect(results.every((result) => Array.from(result.excerpt).length <= 82)).toBe(true)
   expect(literalSearchExpression).toHaveBeenCalledTimes(1)
   expect(sections.every((section) => section.unload.mock.calls.length === 1)).toBe(true)
+})
+
+it('keeps long EPUB matches intact when epub.js would clip the excerpt mid-character', async () => {
+  const query = '😀'.repeat(100)
+  const { adapter, sections } = await epubReader([['前'.repeat(100) + query + '后'.repeat(100)]])
+  const results = await adapter.search(query)
+  expect(sections[0].find).not.toHaveBeenCalled()
+  expect(results).toEqual([expect.objectContaining({ excerpt: `…${'😀'.repeat(80)}…`, anchor: 'epubcfi(/6/2!/4/2/1:100)' })])
 })
 
 it('starts the bounded EPUB scan from the first hit after a count scan reaches the cap', async () => {

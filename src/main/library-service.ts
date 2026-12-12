@@ -526,23 +526,32 @@ export class LibraryService {
     return change
   }
 
-  /** Reconcile a shutdown between file staging and the SQLite commit, before serving IPC. */
-  async recoverPendingFiles(): Promise<void> {
+  /** Return the number of staged books still awaiting recovery at the next startup. */
+  async recoverPendingFiles(): Promise<number> {
     const entries = await readdir(this.libraryDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return []
       throw error
     })
+    let deferred = 0
     for (const entry of entries) {
       const match = PENDING_FILE.exec(entry.name)
       if (!match || !entry.isFile()) continue
       const path = join(this.libraryDirectory, entry.name)
       const book = match[1] === 'delete' ? this.database.getStoredBook(match[2]) : null
-      if (!book) await this.discardPendingFile(path)
-      else {
+      if (!book) {
+        await this.discardPendingFile(path)
+        continue
+      }
+      try {
         const destination = this.resolveStoredPath(book.storedName)
         if (!await fileInfoIfPresent(destination)) await rename(path, destination)
+      } catch {
+        // A sharing violation on one book must not prevent the others from opening.
+        // Keep both the SQLite row and the only copy of the file for the next run.
+        deferred++
       }
     }
+    return deferred
   }
 
   deleteBook(bookId: string): Promise<boolean> {
@@ -785,8 +794,8 @@ export class LibraryService {
     return this.database.listRecentBookSessions(bookId)
   }
 
-  searchRecentBookSessions(query: string): BookSessionSearchResult {
-    return this.database.searchRecentBookSessions(query)
+  searchRecentBookSessions(query: string, signal: AbortSignal): Promise<BookSessionSearchResult> {
+    return this.database.searchRecentBookSessions(query, signal)
   }
 
   getRecentBookSession(input: { bookId: string; conversationId: string }): BookSessionRecord | null {

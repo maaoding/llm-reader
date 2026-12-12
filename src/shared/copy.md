@@ -820,6 +820,7 @@
 | library.alreadyRemoved | 这本书已不在书库中。 |
 | library.deleteFailed | 删除书籍失败。 |
 | library.bookWriteFailed | 无法完整保存书籍。请检查磁盘空间和书库写入权限后重试。 |
+| library.recoveryPending | 部分书籍暂时无法恢复，其他书籍仍可阅读。请关闭可能占用文件的程序，检查书库文件夹权限，然后重启应用重试。 |
 | bookDetails.title | 书籍信息 |
 | bookDetails.closeAria | 关闭书籍信息 |
 | bookDetails.openAria | 查看《{title}》信息 |

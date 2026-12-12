@@ -499,6 +499,11 @@ test('searches retained conversations across same-titled books and restores the 
           selection: null, draft, turns: [{ id: crypto.randomUUID(), action: 'ask', actionLabel: '提问',
             question, answer, model: 'fixture', status: 'completed' }] })
       }
+      // Keep the oldest answer beyond the first batch of the main-process scan.
+      for (let i = 0; i < 16; i++) {
+        await save(source.id, '先前的问题 ' + i, i === 0 ? '跨批次的唯一命中' : '以前的回答')
+        await save(target.id, '先前的提问 ' + i, '之前的回答')
+      }
       const sourceRecord = await save(source.id, '正在读的书的提问', '正在读的书的回答')
       const targetRecord = await save(target.id, '从未打开的同名书里的旧问题', '旧回答含有中文 C++[试题]_% 作为定位词。', '恢复后的目标书草稿')
       const removed = await save(target.id, '即将删除的会话', '待清理字词')
@@ -519,8 +524,11 @@ test('searches retained conversations across same-titled books and restores the 
     await page.getByTestId('settings-close').click()
     await libraryEntry().click()
     await expect(query()).toBeFocused()
+    await query().fill('跨批次的唯一命中')
+    await expect(results()).toHaveCount(1)
+    await expect(results()).toContainText('先前的问题 0')
     await query().fill(title)
-    await expect(results()).toHaveCount(4)
+    await expect(results()).toHaveCount(36)
     await expect(results().filter({ hasText: targetRecord.turns[0].question })).toHaveCount(1)
     await expect(page.locator('.recent-conversations-popover')).toBeInViewport({ ratio: 1 })
     await page.screenshot({ path: test.info().outputPath('recent-search-library-light-1180.png'), animations: 'disabled' })
@@ -577,6 +585,12 @@ test('searches retained conversations across same-titled books and restores the 
     await expect(activeConversation().getByTestId('answer-current')).toContainText(targetRecord.turns[0].answer)
     await expect(activeConversation().getByTestId('followup-input')).toHaveValue(targetRecord.draft)
     expect(streamCount).toBe(0)
+    // Restoring the current conversation keeps the same popover component mounted.
+    await activeConversation().getByTestId('recent-conversations').click()
+    await query().fill('旧回答含有')
+    await results().click()
+    await expect(query()).toBeHidden()
+    await expect(activeConversation().getByTestId('recent-conversations')).toBeEnabled()
     await activeConversation().getByTestId('recent-conversations').click()
     await query().fill('正在读的书的提问')
     await expect(results()).toHaveCount(1)

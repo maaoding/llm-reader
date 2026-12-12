@@ -119,6 +119,8 @@ test('shares book covers with the shelf and keeps workbench navigation in one co
     const selectedOrder = originalOrder.filter((title) => titles.includes(title))
     await expect(pickerTitles).toHaveText([...selectedOrder, '没有封面的笔记'])
     const search = picker.getByRole('searchbox')
+    await page.keyboard.press('Control+f')
+    await expect(search).toBeFocused()
     await search.fill('我们时代')
     await expect(pickerTitles).toHaveText([titles[1]])
     await expect(picker.getByRole('checkbox')).toBeChecked()

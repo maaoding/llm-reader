@@ -284,8 +284,13 @@ describe('preload ReaderApi', () => {
   it('sends the literal recent-conversation query through its own IPC channel', async () => {
     const result = { matches: [], hasMore: false }
     electronMocks.invoke.mockResolvedValueOnce(result)
-    await expect(readerApi.searchRecentBookSessions('中文 C++[编号]_%')).resolves.toEqual(result)
-    expect(electronMocks.invoke).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.sessionsSearchRecent, '中文 C++[编号]_%')
+    await expect(readerApi.searchRecentBookSessions('中文 C++[编号]_%', 'query-id')).resolves.toEqual(result)
+    expect(electronMocks.invoke).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.sessionsSearchRecent, '中文 C++[编号]_%', 'query-id')
+    const input = { bookId: 'book', query: '原文', requestId: 'pdf-id' }
+    await readerApi.searchBookDocument(input)
+    await readerApi.cancelLocalSearch(input.requestId)
+    expect(electronMocks.invoke).toHaveBeenNthCalledWith(2, IPC_CHANNELS.documentSearch, input)
+    expect(electronMocks.invoke).toHaveBeenNthCalledWith(3, IPC_CHANNELS.localSearchCancel, input.requestId)
   })
 
   it('invokes semantic lookup and cancels it by request identity', async () => {

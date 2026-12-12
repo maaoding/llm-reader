@@ -4,6 +4,8 @@ import { RECENT_BOOK_SESSION_QUERY_LIMIT, RECENT_BOOK_SESSION_SEARCH_LIMIT, type
 import { copy, getCopyLocale } from '@shared/copy'
 import { MarkedText } from './MarkedText'
 import { normalizeNeedle } from './highlight'
+import { runCancellableSearch } from './cancellable-search'
+import { focusSearchInput, isFindShortcut } from './search-shortcuts'
 
 export type RecentConversationOutcome = 'restored' | 'missing' | 'blocked'
 
@@ -23,6 +25,7 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
   const [listLoading, setListLoading] = useState(false)
   const [listFailed, setListFailed] = useState(false)
   const [query, setQuery] = useState('')
+  const [composing, setComposing] = useState(false)
   const [result, setResult] = useState<BookSessionSearchResult | null>(null)
   const [searchFailed, setSearchFailed] = useState(false)
   const [searchAttempt, setSearchAttempt] = useState(0)
@@ -39,6 +42,8 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
   const close = useCallback((returnFocus: boolean): void => {
     controllerRef.current?.abort()
     controllerRef.current = null
+    setRestoring(false)
+    setComposing(false)
     setIsOpen(false)
     if (returnFocus) triggerRef.current?.focus({ preventScroll: true })
   }, [])
@@ -57,7 +62,13 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
       if (!event.composedPath().includes(root)) close(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return
+      if (isFindShortcut(event) && root.contains(ownerDocument.activeElement)) {
+        event.preventDefault()
+        event.stopPropagation()
+        focusSearchInput(queryRef.current)
+        return
+      }
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       event.preventDefault()
       event.stopPropagation()
       close(true)
@@ -72,18 +83,23 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
 
   useEffect(() => {
     const controller = controllerRef.current
-    if (!isOpen || !controller || !query.trim()) return
+    if (!isOpen || !controller || composing || !query.trim()) return
+    const search = new AbortController()
     const revision = searchRevision.current
-    const isCurrent = () => !controller.signal.aborted && revision === searchRevision.current
+    const isCurrent = () => !search.signal.aborted && !controller.signal.aborted && revision === searchRevision.current
     const timer = window.setTimeout(() => {
-      void window.readerApi.searchRecentBookSessions(query).then((matches) => {
+      if (!isCurrent()) return
+      void runCancellableSearch(search.signal, (id) => window.readerApi.searchRecentBookSessions(query, id)).then((matches) => {
         if (isCurrent()) setResult(matches)
       }, () => {
         if (isCurrent()) setSearchFailed(true)
       })
     }, 180)
-    return () => window.clearTimeout(timer)
-  }, [isOpen, query, searchAttempt])
+    return () => {
+      window.clearTimeout(timer)
+      search.abort()
+    }
+  }, [isOpen, composing, query, searchAttempt])
 
   const resetSearch = (): void => {
     searchRevision.current++
@@ -114,7 +130,6 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
     setItems([])
     setListFailed(false)
     setListLoading(false)
-    setRestoring(false)
     resetSearch()
     setIsOpen(true)
     void loadRecent(controller.signal)
@@ -150,7 +165,7 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
   const searchLabel = copy('assistant.recentSearch')
   return <div className="recent-conversations" ref={rootRef}>
     <button type="button" ref={triggerRef} className={current ? 'icon-button' : 'secondary-button'}
-      data-testid={current ? 'recent-conversations' : 'library-recent-conversations'} disabled={disabled || restoring}
+      data-testid={current ? 'recent-conversations' : 'library-recent-conversations'} disabled={disabled}
       aria-label={triggerLabel} title={triggerLabel} aria-haspopup="dialog"
       aria-controls={panelId} aria-expanded={isOpen} onClick={toggle}>
       <History size={17} aria-hidden="true" />
@@ -165,6 +180,7 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
         <Search size={16} aria-hidden="true" />
         <input ref={queryRef} type="search" data-testid="recent-conversation-query" aria-label={searchLabel}
           placeholder={copy('assistant.recentSearchPlaceholder')} value={query} maxLength={RECENT_BOOK_SESSION_QUERY_LIMIT}
+          onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
           readOnly={restoring} onChange={(event) => { resetSearch(); setQuery(event.target.value) }} />
       </label>
       <small>{copy('assistant.recentSessionsHint')}</small>
@@ -174,8 +190,8 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
         {searchFailed && <div className="recent-conversations-status" role="status">{copy('assistant.recentSearchFailed')}
           <button type="button" className="text-button" onClick={() => { resetSearch(); setSearchAttempt((attempt) => attempt + 1) }}>{copy('common.retry')}</button>
         </div>}
-        {!searchFailed && !result && <p role="status">{copy('assistant.recentSearchLoading')}</p>}
-        {result?.matches.length === 0 && <p role="status">{copy('assistant.recentSearchEmpty')}</p>}
+        {!composing && !searchFailed && !result && <p role="status">{copy('assistant.recentSearchLoading')}</p>}
+        {!restoreError && result?.matches.length === 0 && <p role="status">{copy('assistant.recentSearchEmpty')}</p>}
         {result?.hasMore && <small role="status">{copy('assistant.recentSearchLimit', { count: RECENT_BOOK_SESSION_SEARCH_LIMIT })}</small>}
         {result && result.matches.length > 0 && <div className="recent-conversations-list">
           {result.matches.map((item) => <button type="button" data-testid="recent-conversation-result" key={`${item.bookId}:${item.conversationId}`}

@@ -120,8 +120,9 @@ export class BookContextStore implements BookRetriever {
   }
 
   /** Search local prepared text only; never start OCR or send the query to a provider. */
-  async searchDocument(bookId: string, value: string): Promise<PreparedDocumentSearch> {
+  async searchDocument(bookId: string, value: string, signal?: AbortSignal): Promise<PreparedDocumentSearch> {
     const unavailable: PreparedDocumentSearch = { available: false, results: [] }
+    if (signal?.aborted) return unavailable
     const book = this.database.getStoredBook(bookId)
     if (!book) throw new AppError('BOOK_NOT_FOUND', copy('error.bookNotFound'))
     const query = normalizeReaderSearchQuery(value)
@@ -143,7 +144,10 @@ export class BookContextStore implements BookRetriever {
         if (results.length >= READER_SEARCH_RESULT_LIMIT) break
       }
       if (results.length >= READER_SEARCH_RESULT_LIMIT) break
-      if (++visited % 16 === 0) await yieldSearchWork()
+      if (++visited % 16 === 0) {
+        await yieldSearchWork()
+        if (signal?.aborted) return unavailable
+      }
     }
     // A rebuild or deletion may have started while yielding to the main process.
     const current = this.db.prepare('SELECT job_id, status FROM book_documents WHERE book_id = ?').get(bookId)
