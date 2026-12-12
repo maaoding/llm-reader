@@ -1,10 +1,8 @@
-import { isPdfImageRegion, type ArchivedChatMessage, type BookRecord, type BookSessionRecord, type BookSessionTurn, type ContextSnapshot, type InsightArchiveRecord, type LlmAction, type LlmUsage, type PersonaSelection, type ReaderSource, type SavedInsight, type SaveBookSessionInput } from '@shared/contracts'
+import { isPdfImageRegion, MAX_HISTORY_MESSAGE_LENGTH, MAX_SESSION_TURNS, type ArchivedChatMessage, type BookRecord, type BookSessionRecord, type BookSessionTurn, type ChatMessage, type ContextSnapshot, type InsightArchiveRecord, type LlmAction, type LlmUsage, type PersonaSelection, type ReaderSource, type SavedInsight, type SaveBookSessionInput } from '@shared/contracts'
+import { limitText } from '@shared/book-context'
 import { copy } from '@shared/copy'
 
 type TurnStatus = 'queued' | 'streaming' | 'completed' | 'error'
-// Storage limits match the main-process validation contract.
-const MAX_SESSION_TURNS = 20
-const MAX_SESSION_ANSWER_LENGTH = 20_000
 
 export interface ConversationTurn {
   id: string
@@ -42,6 +40,24 @@ export interface ConversationTab {
   persona: PersonaSelection | null
   webSearch: import('@shared/contracts').WebSearchMode
   insightId?: string
+}
+
+export function streamingRequestId(tab: ConversationTab | undefined): string | null {
+  return tab?.turns.find((turn) => turn.status === 'streaming' || turn.status === 'queued')?.requestId ?? null
+}
+
+// Only shorten the copy sent as follow-up context. A code point takes at most
+// two UTF-16 units, so we need not expand an entire multi-megabyte answer.
+export function followupHistory(turns: Pick<ConversationTurn, 'question' | 'answer'>[]) {
+  const history: ChatMessage[] = []
+  let historyCandidateTruncated = false
+  for (const { question, answer } of turns) {
+    const content = answer.length <= MAX_HISTORY_MESSAGE_LENGTH ? answer
+      : Array.from(answer.slice(-2 * MAX_HISTORY_MESSAGE_LENGTH)).slice(-MAX_HISTORY_MESSAGE_LENGTH).join('')
+    historyCandidateTruncated ||= content.length < answer.length
+    history.push({ role: 'user', content: question }, { role: 'assistant', content })
+  }
+  return { history, historyCandidateTruncated }
 }
 
 function turnsFromInsight(insight: SavedInsight): ConversationTurn[] {
@@ -137,7 +153,7 @@ export function historyFromTurns(turns: ConversationTurn[]): ArchivedChatMessage
     ])
 }
 
-// 只落库已结束的轮次，并裁到主进程允许的上限，避免保存被校验拒绝。
+// 只限制已结束的轮次数量。回答保留全文，超限由主进程明确拒绝。
 function persistableTurns(turns: ConversationTurn[]): BookSessionTurn[] {
   return turns
     .filter((turn) => turn.status === 'completed' || turn.status === 'error')
@@ -146,12 +162,12 @@ function persistableTurns(turns: ConversationTurn[]): BookSessionTurn[] {
       id: turn.id,
       action: turn.action,
       actionLabel: turn.actionLabel,
-      question: turn.question.slice(0, 2_000),
-      answer: turn.answer.slice(0, MAX_SESSION_ANSWER_LENGTH),
+      question: turn.question,
+      answer: turn.answer,
       model: turn.model,
       status: turn.status as 'completed' | 'error',
       ...(turn.saved ? { saved: true } : {}),
-      ...(turn.error ? { error: turn.error.slice(0, 2_000) } : {}),
+      ...(turn.error ? { error: limitText(turn.error, 2_000) } : {}),
       ...(turn.usage ? { usage: turn.usage } : {}),
       ...(turn.durationMs === undefined ? {} : { durationMs: Math.round(turn.durationMs) }),
       selection: turn.selection,

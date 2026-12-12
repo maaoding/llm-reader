@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { createReadStream, renameSync } from 'node:fs'
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import JSZip from 'jszip'
 import type {
@@ -35,6 +36,7 @@ import { buildHighlightMarkdown } from './highlight-export'
 import { AppDatabase, type StoredBook } from './database'
 import { CalibreEpubConverter, type EpubConverter } from './calibre-converter'
 import { AppError } from './errors'
+import { syncDirectory } from './library-backup-files'
 import {
   buildInsightExportDefaultName,
   buildInsightExportMarkdown,
@@ -467,10 +469,32 @@ function validatePdf(bytes: Buffer, fallbackTitle: string): ValidatedBook {
   return { format: 'pdf', title: fallbackTitle, author: null, metadata: emptyBookMetadata(), cover: null }
 }
 
+// Only our own transient files are considered for startup recovery.
+const PENDING_FILE = /^\.llm-(import|delete)-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.tmp$/u
+
+async function fileInfoIfPresent(path: string) {
+  try { return await lstat(path) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+async function matchesBytes(path: string, expected: Buffer): Promise<boolean> {
+  const info = await fileInfoIfPresent(path)
+  if (!info?.isFile() || info.size !== expected.length) return false
+  let offset = 0
+  for await (const chunk of createReadStream(path)) {
+    if (!expected.subarray(offset, offset + chunk.length).equals(chunk)) return false
+    offset += chunk.length
+  }
+  return offset === expected.length
+}
+
 export class LibraryService {
   private readonly coverDirectory: string
   private readonly epubInfoPromises = new Map<string, Promise<StoredEpubInfo | null>>()
   private epubParseQueue: Promise<unknown> = Promise.resolve()
+  private fileChanges: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly database: AppDatabase,
@@ -495,19 +519,66 @@ export class LibraryService {
     return this.database.hasRecordedWebSource(bookId, url)
   }
 
-  async deleteBook(bookId: string): Promise<boolean> {
-    const stored = this.database.getStoredBook(bookId)
-    if (!stored) return false
-
-    try {
-      await this.removeStoredBookFiles(stored)
-    } catch (error) {
-      throw new AppError('BOOK_DELETE_FAILED', copy('library.deleteFailed'), false, { cause: error })
-    }
-    return this.database.deleteBook(bookId)
+  // A retry or simultaneous import must not race another operation on the same stored name.
+  private changeFiles<T>(operation: () => Promise<T>): Promise<T> {
+    const change = this.fileChanges.then(operation)
+    this.fileChanges = change.then(() => undefined, () => undefined)
+    return change
   }
 
-  async importFromPath(sourcePath: string): Promise<ImportedBookResult> {
+  /** Reconcile a shutdown between file staging and the SQLite commit, before serving IPC. */
+  async recoverPendingFiles(): Promise<void> {
+    const entries = await readdir(this.libraryDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    for (const entry of entries) {
+      const match = PENDING_FILE.exec(entry.name)
+      if (!match || !entry.isFile()) continue
+      const path = join(this.libraryDirectory, entry.name)
+      const book = match[1] === 'delete' ? this.database.getStoredBook(match[2]) : null
+      if (!book) await this.discardPendingFile(path)
+      else {
+        const destination = this.resolveStoredPath(book.storedName)
+        if (!await fileInfoIfPresent(destination)) await rename(path, destination)
+      }
+    }
+  }
+
+  deleteBook(bookId: string): Promise<boolean> {
+    return this.changeFiles(async () => {
+      const stored = this.database.getStoredBook(bookId)
+      if (!stored) return false
+      const path = this.resolveStoredPath(stored.storedName)
+      const pending = this.resolveStoredPath(`.llm-delete-${bookId}.tmp`)
+      try {
+        const file = await fileInfoIfPresent(path)
+        if (file && (!file.isFile() || await fileInfoIfPresent(pending))) throw new Error('Cannot stage book deletion')
+        // Covers are regenerable. Resolve any cache permissions failure before committing.
+        await this.removeCoverCache(bookId)
+        // Keep the move, SQLite commit and rollback in one event-loop turn.
+        // An already missing book must still be removable.
+        if (file) renameSync(path, pending)
+        let deleted = false
+        try {
+          deleted = this.database.deleteBook(bookId)
+          if (!deleted) throw new Error('Book deletion was not committed')
+        } finally {
+          if (file && !deleted) renameSync(pending, path)
+        }
+        await this.discardPendingFile(pending)
+        return true
+      } catch (error) {
+        throw new AppError('BOOK_DELETE_FAILED', copy('library.deleteFailed'), false, { cause: error })
+      }
+    })
+  }
+
+  importFromPath(sourcePath: string): Promise<ImportedBookResult> {
+    return this.changeFiles(() => this.importBook(sourcePath))
+  }
+
+  private async importBook(sourcePath: string): Promise<ImportedBookResult> {
     if (!isAbsolute(sourcePath)) {
       throw new AppError('INVALID_PATH', copy('error.importAbsolutePath'))
     }
@@ -548,7 +619,19 @@ export class LibraryService {
     }
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     const duplicate = this.database.findBookByHash(sha256)
-    if (duplicate) return { book: publicBook(duplicate), duplicate: true }
+    if (duplicate) {
+      const path = this.resolveStoredPath(duplicate.storedName)
+      if (duplicate.sourceFormat === duplicate.format) {
+        // Repair incomplete legacy writes from the exact original without losing progress.
+        if (!await matchesBytes(path, bytes)) await this.storeBookFile(path, bytes)
+      } else {
+        // Converted books are keyed by the input digest, not the EPUB bytes.
+        const info = await lstat(path)
+        if (!info.isFile() || info.size > MAX_IMPORT_BYTES) throw new AppError('INVALID_EPUB', copy('error.epubInvalid'))
+        await validateEpub(await readFile(path), fallbackTitle)
+      }
+      return { book: publicBook(duplicate), duplicate: true }
+    }
 
     const sourceFormat = extension.slice(1) as BookSourceFormat
     const storedBytes = sourceFormat === 'mobi' || sourceFormat === 'azw3'
@@ -564,17 +647,10 @@ export class LibraryService {
         ? validatePdf(storedBytes, fallbackTitle)
         : await validateEpub(storedBytes, fallbackTitle)
 
-    await mkdir(this.libraryDirectory, { recursive: true })
     const storedName = `${sha256}.${validated.format}`
     const destination = this.resolveStoredPath(storedName)
-    try {
-      await writeFile(destination, storedBytes, { flag: 'wx', mode: 0o600 })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
-
-    const now = new Date().toISOString()
-    const book = this.database.insertBook({
+    await this.storeBookFile(destination, storedBytes)
+    const record: StoredBook = {
       id: randomUUID(),
       sha256,
       storedName,
@@ -583,11 +659,18 @@ export class LibraryService {
       format: validated.format,
       sourceFormat,
       originalName,
-      importedAt: now,
+      importedAt: new Date().toISOString(),
       lastOpenedAt: null,
       lastLocator: null,
       progress: 0
-    })
+    }
+    let book: BookRecord
+    try { book = this.database.insertBook(record) }
+    catch (error) {
+      // Never remove a file if the write actually committed.
+      if (!this.database.findBookByHash(sha256)) await rm(destination, { force: true })
+      throw error
+    }
     if (validated.format === 'epub') {
       await this.writeCoverCache(book.id, validated.cover).catch(() => undefined)
     }
@@ -872,9 +955,25 @@ export class LibraryService {
     return { title: book.title, markdown: buildHighlightMarkdown(book, records, highlightIds.length) }
   }
 
-  private async removeStoredBookFiles(stored: StoredBook): Promise<void> {
-    await this.removeCoverCache(stored.id)
-    await rm(this.resolveStoredPath(stored.storedName), { force: true })
+  private async storeBookFile(destination: string, bytes: Buffer): Promise<void> {
+    const temporary = join(this.libraryDirectory, `.llm-import-${randomUUID()}.tmp`)
+    let written = false
+    try {
+      await mkdir(this.libraryDirectory, { recursive: true })
+      await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600, flush: true })
+      written = true
+      if (!await matchesBytes(temporary, bytes)) throw new Error('Incomplete book file')
+      await rename(temporary, destination)
+      await syncDirectory(this.libraryDirectory)
+    } catch (error) {
+      if (written || (error as NodeJS.ErrnoException).code !== 'EEXIST') await this.discardPendingFile(temporary)
+      throw new AppError('BOOK_WRITE_FAILED', copy('library.bookWriteFailed'), false, { cause: error })
+    }
+  }
+
+  private async discardPendingFile(path: string): Promise<void> {
+    // A locked temporary file is invisible to the library and retried on startup.
+    await rm(path, { force: true }).catch(() => undefined)
   }
 
   private async removeCoverCache(bookId: string): Promise<void> {

@@ -461,6 +461,7 @@
 | assistant.viewsAria | 阅读助手视图 |
 | assistant.tabCurrent | 当前对话 |
 | assistant.closeTab | 关闭会话标签 |
+| assistant.closeTabBusy | 请等待回答完成或先停止生成，再关闭会话标签。 |
 | assistant.emptyTitle | 选中原文，开始理解 |
 | assistant.emptyDetail | 回答会结合当前选区及附近段落。 |
 | assistant.sourceTitle | 选中的原文 |
@@ -818,6 +819,7 @@
 | library.deletedToast | 已删除《{title}》。 |
 | library.alreadyRemoved | 这本书已不在书库中。 |
 | library.deleteFailed | 删除书籍失败。 |
+| library.bookWriteFailed | 无法完整保存书籍。请检查磁盘空间和书库写入权限后重试。 |
 | bookDetails.title | 书籍信息 |
 | bookDetails.closeAria | 关闭书籍信息 |
 | bookDetails.openAria | 查看《{title}》信息 |

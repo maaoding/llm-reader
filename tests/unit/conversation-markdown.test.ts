@@ -33,7 +33,7 @@ it('keeps multiline quotes, Markdown, per-turn evidence and web records without 
   expect(output).not.toContain('不应导出的背景笔记')
 })
 
-it('copies all in-memory turns and long answers rather than the 20-turn/20k persistence payload', () => {
+it('copies all in-memory turns and long answers beyond the 20-turn retention window', () => {
   const long = '保留长回答'.repeat(5_001)
   const turns = Array.from({ length: 24 }, (_, index) => turn(String(index), long + '结尾-' + index))
   const all = buildConversationMarkdown(book, turns)

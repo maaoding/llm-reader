@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import type { LlmEvent, LlmRequest, SelectionContext } from '../../src/shared/contracts'
+import { MAX_ANSWER_LENGTH, MAX_MODEL_ID_LENGTH, type LlmEvent, type LlmRequest, type SelectionContext } from '../../src/shared/contracts'
 import { copy } from '../../src/shared/copy'
 import { buildChatCompletionsUrl, buildModelsUrl, LlmService, selectContextPassages } from '../../src/main/llm-service'
 
@@ -215,6 +215,37 @@ describe('LlmService', () => {
     const result = run(service, cancellable)
     service.cancel(cancellable.requestId)
     expect((await result).at(-1)).toEqual(expect.objectContaining({ type: 'error', code: 'CANCELLED' }))
+  })
+
+  function streamed(parts: string[]): Response {
+    const lines = parts.map((content) => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }))
+    return new Response([...lines, 'data: [DONE]', ''].join('\n\n'), { headers: { 'Content-Type': 'text/event-stream' } })
+  }
+
+  it.each(['json', 'stream'])('applies the persistence limit in Unicode code points to %s answers', async (kind) => {
+    const read = (padding: number) => {
+      const text = 'x'.repeat(padding)
+      return run(new LlmService(credentials, async () => kind === 'json'
+        ? Response.json({ model: 'm'.repeat(MAX_MODEL_ID_LENGTH + 1), choices: [{ message: { content: text + '📚' } }] })
+        : streamed([text + '\ud83d', '\udcda'])), request())
+    }
+    const exact = await read(MAX_ANSWER_LENGTH - 1)
+    const answer = exact.flatMap((event) => event.type === 'delta' ? [event.delta] : []).join('')
+    expect(answer.length).toBe(MAX_ANSWER_LENGTH + 1)
+    expect(answer.slice(-2)).toBe('📚')
+    expect(exact.at(-1)).toMatchObject({ type: 'completed', model: 'reader-model' })
+    const excess = await read(MAX_ANSWER_LENGTH)
+    expect(excess.at(-1)).toMatchObject({ type: 'error', code: 'RESPONSE_TOO_LARGE' })
+    expect(excess.some((event) => event.type === 'delta' && /[\uD800-\uDFFF]/u.test(event.delta))).toBe(false)
+  })
+
+  it('does not publish unmatched UTF-16 halves before a stream ends or errors', async () => {
+    for (const response of [streamed(['已收到\ud83d']), Response.json({ choices: [{ message: { content: '无效\udcda' } }] })]) {
+      const events = await run(new LlmService(credentials, async () => response), request())
+      expect(events.at(-1)).toMatchObject({ type: 'error', code: 'PROVIDER_INCOMPLETE' })
+      expect(events.flatMap((event) => event.type === 'delta' ? [event.delta] : []))
+        .toEqual(response.headers.get('content-type') === 'text/event-stream' ? ['已收到'] : [])
+    }
   })
 
   it('rejects an oversized non-stream completion before emitting it', async () => {

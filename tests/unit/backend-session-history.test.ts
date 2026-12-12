@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { bookSessionSchema } from '../../src/main/schemas'
 import { AppDatabase } from '../../src/main/database'
 import { removeWebSearchSchema } from './support/legacy-web-search'
-import { RECENT_BOOK_SESSION_SEARCH_LIMIT, type BookSessionRecord, type BookSessionTurn } from '../../src/shared/contracts'
+import { MAX_ANSWER_LENGTH, MAX_MODEL_ID_LENGTH, RECENT_BOOK_SESSION_SEARCH_LIMIT, type BookSessionRecord, type BookSessionTurn } from '../../src/shared/contracts'
 
 function addBook(database: AppDatabase): string {
   const id = randomUUID()
@@ -19,6 +20,27 @@ function session(bookId: string, index: number): BookSessionRecord {
 function finishedTurn(question: string, answer: string): BookSessionTurn {
   return { id: randomUUID(), action: 'ask', actionLabel: '提问', question, answer, model: 'fixture', status: 'completed' }
 }
+
+it('round-trips complete and interrupted answers across the old UTF-16 boundary and rejects excess input', () => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-session-limits-'))
+  let database = new AppDatabase(join(root, 'reader.sqlite'))
+  try {
+    const bookId = addBook(database)
+    const answer = '甲'.repeat(19_999) + '📚可检索尾部'
+    const { updatedAt, ...input } = session(bookId, 1)
+    const turn = { ...finishedTurn('长问题', answer), model: 'm'.repeat(MAX_MODEL_ID_LENGTH) }
+    const record = { ...bookSessionSchema.parse({ ...input, turns: [turn, { ...turn, id: randomUUID(), status: 'error', error: '已停止' }] }), updatedAt }
+    database.upsertBookSession(record)
+    const atLimit = 'a'.repeat(MAX_ANSWER_LENGTH - 1) + '📚'
+    expect(bookSessionSchema.safeParse({ ...input, turns: [{ ...turn, answer: atLimit }] }).success).toBe(true)
+    expect(bookSessionSchema.safeParse({ ...input, turns: [{ ...turn, answer: 'a' + atLimit }] }).success).toBe(false)
+    database.close()
+    database = new AppDatabase(join(root, 'reader.sqlite'))
+    expect(database.getBookSession(bookId)).toEqual(record)
+    expect(database.getRecentBookSession(bookId, input.conversationId)).toEqual(record)
+    expect(database.searchRecentBookSessions('可检索尾部').matches[0].excerpt).toContain('📚可检索尾部')
+  } finally { database.close(); rmSync(root, { recursive: true, force: true }) }
+})
 
 it('searches retained questions, answers and identical book titles as literal text across restart', () => {
   const root = mkdtempSync(join(tmpdir(), 'reader-session-search-'))

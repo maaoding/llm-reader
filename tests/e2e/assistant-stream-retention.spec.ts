@@ -170,6 +170,23 @@ test('keeps a running answer while switching book tabs and renders the saved ans
     // 另一本书不应显示上一本书的停止按钮
     await expect(page.getByTestId('cancel-request')).toHaveCount(0)
 
+    await page.getByTestId('workspace-tab-conversation').click()
+    const otherConversation = page.getByTestId('assistant-session-tab').filter({ hasText: TITLES[0] })
+    const closeOther = otherConversation.locator('..').getByTestId('assistant-session-tab-close')
+    await expect(closeOther).toBeDisabled()
+    await expect(closeOther).toHaveAccessibleName(/等待回答完成/)
+    for (const [width, height, theme, scale] of [[1180, 800, 'light', 100], [940, 600, 'dark', 125]] as const) {
+      await resizeWorkspace(application, page, width, height)
+      await page.getByTestId('settings-button').click()
+      await page.getByTestId('settings-nav-appearance').click()
+      await page.getByTestId('theme-' + theme).click()
+      await page.getByTestId('scale-' + scale).click()
+      await page.getByTestId('settings-close').click()
+      await expect(closeOther).toBeVisible()
+      await expect(closeOther).toBeDisabled()
+      await page.screenshot({ path: test.info().outputPath('background-answer-' + theme + '.png') })
+    }
+
     // 回到书 A：答案在后台继续生成，并且未被取消
     await tabs.first().click()
     await expect(page.locator('.workspace-book-title h1')).toHaveText(TITLES[0])
@@ -182,6 +199,20 @@ test('keeps a running answer while switching book tabs and renders the saved ans
     await expect(restored.locator('.turn-error')).toHaveCount(0)
     await expect(page.getByTestId('cancel-request')).toHaveCount(0)
 
+    // Closing after the terminal event must save the complete answer before
+    // removing the tab. Reopening in this same window must read that session.
+    await tabs.nth(1).click()
+    await page.getByTestId('workspace-tab-conversation').click()
+    await expect(closeOther).toBeEnabled()
+    await closeOther.click()
+    await expect(otherConversation).toHaveCount(0)
+    const saved = await page.evaluate(async (title) => {
+      const book = (await window.readerApi.listBooks()).find((item) => item.title === title)!
+      return window.readerApi.getBookSession(book.id)
+    }, TITLES[0])
+    expect(saved?.turns.at(-1)).toMatchObject({ status: 'completed', answer: STREAM_CHUNKS.join('') })
+    await tabs.first().click()
+    await expect(restored).toContainText('第三段：回到本书时答案应当完整。')
     await restored.getByTestId('citation-valid').hover()
     await expect(page.getByTestId('source-preview')).toBeVisible()
     await tabs.nth(1).click()

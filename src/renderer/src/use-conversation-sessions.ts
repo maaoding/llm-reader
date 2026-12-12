@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { MAX_SESSION_TABS, type BookRecord, type PersonaSelection, type PersonaSettings, type ReaderApi, type SaveBookSessionInput, type SessionTabsState } from '@shared/contracts'
 import { defaultPersona } from './assistant-personas'
-import { createArchiveTab, createLiveTab, historyFromTurns, savedSessionFields, sessionPayload, type ConversationTab, type ConversationTurn } from './conversation-session'
+import { createArchiveTab, createLiveTab, historyFromTurns, savedSessionFields, sessionPayload, streamingRequestId, type ConversationTab, type ConversationTurn } from './conversation-session'
 import { PendingSaves } from './pending-saves'
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -109,19 +109,19 @@ export function useConversationSessions({
         kind: tab.kind,
         bookId: tab.bookId,
         insightId: tab.kind === 'archive' ? tab.insightId ?? null : null,
-        draft: tab.kind === 'archive' ? tab.draft.slice(0, 2_000) : '',
+        draft: tab.kind === 'archive' ? tab.draft : '',
         webSearch: tab.webSearch
       }))
     }
   }, [activeBookRef])
 
   // 打开书籍时恢复该书的最后一个临时会话（草稿 + 未归档轮次），并复用原会话标识。
-  const restoredSessionsRef = useRef(new Set<string>())
+  const sessionReadsRef = useRef(new Map<string, symbol>())
   const loadedSessionsRef = useRef(new Set<string>())
   const [loadedSessions, setLoadedSessions] = useState<ReadonlySet<string>>(new Set())
   const [failedSessionLoads, setFailedSessionLoads] = useState<string[]>([])
   const markSessionLoaded = useCallback((bookId: string): void => {
-    restoredSessionsRef.current.add(bookId)
+    sessionReadsRef.current.delete(bookId)
     if (!loadedSessionsRef.current.has(bookId)) {
       loadedSessionsRef.current.add(bookId)
       setLoadedSessions(new Set(loadedSessionsRef.current))
@@ -131,14 +131,15 @@ export function useConversationSessions({
   useEffect(() => {
     const selectedTab = conversationTabs.find((tab) => tab.id === activeTabId && tab.kind === 'live')
     for (const bookId of new Set([activeBookId, selectedTab?.bookId])) {
-      if (!bookId || restoredSessionsRef.current.has(bookId) || failedSessionLoads.includes(bookId)) continue
-      restoredSessionsRef.current.add(bookId)
+      if (!bookId || loadedSessionsRef.current.has(bookId) || sessionReadsRef.current.has(bookId) || failedSessionLoads.includes(bookId)) continue
+      const read = Symbol(bookId)
+      sessionReadsRef.current.set(bookId, read)
       void window.readerApi.getBookSession(bookId).then(async (record) => {
         const freshMode = !record ? (await window.readerApi.getKnowledgeSettings()).webSearch.enabled ? 'auto' as const : 'off' as const : undefined
-        if (loadedSessionsRef.current.has(bookId)) return
-        markSessionLoaded(bookId)
+        if (sessionReadsRef.current.get(bookId) !== read) return
         const tab = conversationTabsRef.current.find((candidate) => candidate.kind === 'live' && candidate.bookId === bookId)
-        if (!tab) return
+        if (!tab) { sessionReadsRef.current.delete(bookId); return }
+        markSessionLoaded(bookId)
         if (!record) { updateConversationTab(tab.id, (current) => ({ ...current, webSearch: freshMode ?? 'off' })); return }
         if (tab.turns.length > 0 || tab.selection || sessionTransitionsRef.current.has(tab.id)) return
         updateConversationTab(tab.id, (current) => ({
@@ -147,8 +148,8 @@ export function useConversationSessions({
           draft: current.draft || record.draft
         }))
       }).catch(() => {
-        if (loadedSessionsRef.current.has(bookId)) return
-        restoredSessionsRef.current.delete(bookId)
+        if (sessionReadsRef.current.get(bookId) !== read) return
+        sessionReadsRef.current.delete(bookId)
         setFailedSessionLoads((current) => current.includes(bookId) ? current : [...current, bookId])
         onRestoreError()
       })
@@ -255,12 +256,28 @@ export function useConversationSessions({
 
   const closeConversationTab = async (tabId: string): Promise<void> => {
     const tab = conversationTabsRef.current.find((candidate) => candidate.id === tabId)
-    if (!tab || sessionTransitionsRef.current.has(tab.id) || closingRef.current || (tab.kind === 'live' && tab.bookId === activeBookRef.current?.id)) return
+    // Use the committed turn, even when the close button predates a queued/terminal event.
+    if (!tab || streamingRequestId(tab) !== null || sessionTransitionsRef.current.has(tab.id) || closingRef.current ||
+        deletingBooksRef.current.has(tab.bookId) || (tab.insightId && deletingInsightsRef.current.has(tab.insightId)) ||
+        (tab.kind === 'live' && tab.bookId === activeBookRef.current?.id)) return
     setSessionChanging(tab.id, true)
     try {
-      if (tab.kind === 'live') await persistLiveSession(tab)
-      else if (tab.insightId) await persistArchiveHistory(tab.bookId, tab.insightId, tab.turns, tab.persona, tab.webSearch)
+      if (tab.kind === 'live') {
+        // Close an untouched placeholder synchronously, invalidating its pending read.
+        if (loadedSessionsRef.current.has(tab.bookId)) await persistLiveSession(tab)
+        else if (tab.draft || tab.turns.length || tab.selection) return
+      } else if (tab.insightId) {
+        await persistArchiveHistory(tab.bookId, tab.insightId, tab.turns, tab.persona, tab.webSearch)
+      }
       if (conversationTabsRef.current.find((candidate) => candidate.id === tab.id) !== tab) return
+      if (tab.kind === 'live') {
+        // The reader may have switched back while this write was in flight.
+        if (activeBookRef.current?.id === tab.bookId) return
+        sessionSaves.forget(tab.bookId)
+        sessionReadsRef.current.delete(tab.bookId)
+        if (loadedSessionsRef.current.delete(tab.bookId)) setLoadedSessions(new Set(loadedSessionsRef.current))
+        setFailedSessionLoads((current) => current.filter((id) => id !== tab.bookId))
+      }
       if (!restoredSessionTabsRef.current) closedSessionTabsDuringRestoreRef.current.add(tab.id)
       editedArchiveDraftsRef.current.delete(tab.id)
       const remaining = commitConversationTabs((current) => current.filter((candidate) => candidate.id !== tabId))

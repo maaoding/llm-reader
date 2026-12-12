@@ -19,7 +19,7 @@ import { ReaderSearchPanel } from './ReaderSearchPanel'
 import { useAppClose } from './use-app-close'
 import { useReadingFullscreen } from './use-reading-fullscreen'
 import { useConversationSessions } from './use-conversation-sessions'
-import { createArchiveTab, type ConversationTab, type ConversationTurn } from './conversation-session'
+import { createArchiveTab, followupHistory, streamingRequestId, type ConversationTab, type ConversationTurn } from './conversation-session'
 import { SettingsModal, type SettingsSectionId } from './SettingsModal'
 import { AssistantActionIconView } from './AssistantActionIcon'
 import { isTextReadingMode, readTextReadingMode, saveTextReadingMode } from './text-reading-mode'
@@ -874,11 +874,7 @@ export default function App(): ReactNode {
         : isPdfImageRegion(context) ? { scope: 'visual' as const, selection: context, imageDataUrl: imageDataUrl! }
           : { scope: 'selection' as const, selection: context! }),
       historyCandidateMessages: Math.min(priorTurns.length * 2, 1_000_000),
-      historyCandidateTruncated: priorTurns.slice(-15).some((item) => item.answer.length > 20_000),
-      history: priorTurns.slice(-15).flatMap((item) => [
-        { role: 'user' as const, content: item.question },
-        { role: 'assistant' as const, content: item.answer.slice(-20_000) }
-      ])
+      ...followupHistory(priorTurns.slice(-15))
     }, getProviderRevision())
     return true
   }
@@ -1429,9 +1425,6 @@ export default function App(): ReactNode {
     const adapter = adapterRef.current
     if (bookState === 'ready') adapter?.refreshUiLanguage?.()
   }, [activeBook?.id, bookState, uiLanguage])
-  // 进行中或排队中的请求：用于禁用发送、显示停止按钮与阻止重复入队。
-  const streamingRequestId = (tab: ConversationTab | undefined): string | null =>
-    tab?.turns.find((turn) => turn.status === 'streaming' || turn.status === 'queued')?.requestId ?? null
   const webSearchControl = (tab: ConversationTab): ReactNode => {
     return <WebSearchControl mode={tab.webSearch} enabled={webSearchEnabled} busy={Boolean(streamingRequestId(tab))}
       imageQuestion={isPdfImageRegion(tab.selection)} changing={changingSessions.includes(tab.id)}
@@ -1989,6 +1982,7 @@ export default function App(): ReactNode {
                   const isActive = assistantDialogView === 'conversation' && activeTabId === tab.id
                   const isCurrentLive = tab.kind === 'live' && tab.bookId === activeBook?.id
                   const closable = !isCurrentLive
+                  const answering = Boolean(streamingRequestId(tab))
                   return (
                     <div
                       className={`assistant-session-tab ${isActive ? 'is-active' : ''}${draggingSessionTabId === tab.id ? ' is-dragging' : ''}`}
@@ -2030,7 +2024,9 @@ export default function App(): ReactNode {
                           className="assistant-session-tab-close"
                           data-testid="assistant-session-tab-close"
                           type="button"
-                          aria-label={copy('assistant.closeTab')}
+                          disabled={answering || changingSessions.includes(tab.id)}
+                          title={answering ? copy('assistant.closeTabBusy') : undefined}
+                          aria-label={copy(answering ? 'assistant.closeTabBusy' : 'assistant.closeTab')}
                           onClick={() => closeConversationTab(tab.id)}
                         >
                           <X size={12} />

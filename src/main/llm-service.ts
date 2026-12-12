@@ -14,14 +14,13 @@ import { copy } from '@shared/copy'
 import { cropPassage } from '@shared/document-structure'
 import { addUsage, characters as unicodeLength, fitEncodedText } from '@shared/book-context'
 import { AppError, toPublicError } from './errors'
-import { isPdfImageRegion } from '@shared/contracts'
+import { isPdfImageRegion, MAX_ANSWER_LENGTH, MAX_MODEL_ID_LENGTH } from '@shared/contracts'
 import { abortable } from './abortable'
 import { ProviderTransport, type ProviderRequestContext } from './provider-transport'
 import { buildCompletionUrl, buildProviderUrl, completionBody, parseAnthropicCompletion } from './provider-protocol'
 
 const PRIMARY_CONTEXT_LIMIT = 6_000
 const RETRY_CONTEXT_LIMIT = 3_000
-const MAX_RESPONSE_CHARACTERS = 2_000_000
 const MAX_RAW_RESPONSE_BYTES = 16 * 1024 * 1024
 const ERROR_BODY_PREFIX_BYTES = 8 * 1024
 
@@ -487,9 +486,10 @@ async function parseJsonCompletion(response: Response, emit: (event: LlmEventPay
   if (!completion.delta.trim()) {
     throw new AppError('EMPTY_PROVIDER_RESPONSE', copy('error.providerEmptyText'), true)
   }
-  if (unicodeLength(completion.delta) > MAX_RESPONSE_CHARACTERS) {
+  if (unicodeLength(completion.delta) > MAX_ANSWER_LENGTH) {
     throw new AppError('RESPONSE_TOO_LARGE', copy('error.answerTooLarge'))
   }
+  if (/[\uD800-\uDFFF]/u.test(completion.delta)) throw new AppError('PROVIDER_INCOMPLETE', copy('request.incomplete'), true)
   emit({ type: 'delta', delta: completion.delta })
   if (completion.usage) emit({ type: 'usage', usage: protocol === 'anthropic'
     ? { ...completion.usage, totalTokens: (completion.usage.promptTokens ?? 0) + (completion.usage.completionTokens ?? 0) }
@@ -511,6 +511,7 @@ async function parseSseCompletion(
   let buffer = ''
   let model: string | undefined
   let receivedCharacters = 0
+  let pendingHighSurrogate = ''
   let receivedText = false
   let streamCompleted = false
   let receivedBytes = 0
@@ -534,12 +535,16 @@ async function parseSseCompletion(
     if (completion.finished) streamCompleted = true
     if (completion.model) model = completion.model
     if (completion.delta) {
-      receivedText ||= Boolean(completion.delta.trim())
-      receivedCharacters += unicodeLength(completion.delta)
-      if (receivedCharacters > MAX_RESPONSE_CHARACTERS) {
-        throw new AppError('RESPONSE_TOO_LARGE', copy('error.answerTooLarge'))
-      }
-      emit({ type: 'delta', delta: completion.delta })
+      // A JSON escape can split a pair across SSE events. Never publish a half
+      // that could become permanent on cancellation, timeout or a size error.
+      const text = pendingHighSurrogate + completion.delta
+      pendingHighSurrogate = /[\uD800-\uDBFF]$/u.test(text) ? text.slice(-1) : ''
+      const delta = pendingHighSurrogate ? text.slice(0, -1) : text
+      if (/[\uD800-\uDFFF]/u.test(delta)) throw new AppError('PROVIDER_INCOMPLETE', copy('request.incomplete'), true)
+      receivedCharacters += unicodeLength(delta)
+      if (receivedCharacters > MAX_ANSWER_LENGTH) throw new AppError('RESPONSE_TOO_LARGE', copy('error.answerTooLarge'))
+      receivedText ||= Boolean(delta.trim())
+      if (delta) emit({ type: 'delta', delta })
     }
     if (completion.usage) {
       usage = { ...usage, ...completion.usage }
@@ -575,6 +580,7 @@ async function parseSseCompletion(
     void reader.cancel().catch(() => undefined)
     reader.releaseLock()
   }
+  if (pendingHighSurrogate) throw new AppError('PROVIDER_INCOMPLETE', copy('request.incomplete'), true)
   if (!receivedText) {
     throw new AppError('EMPTY_PROVIDER_RESPONSE', copy('error.providerEmptyText'), true)
   }
@@ -758,7 +764,7 @@ export class LlmService {
     }
 
     const responseModel = await readProviderCompletion(response, emit, credentials.protocol, signal)
-    return responseModel ?? credentials.model
+    return responseModel?.trim() && unicodeLength(responseModel) <= MAX_MODEL_ID_LENGTH ? responseModel : credentials.model
   }
 
   private send(

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_WORKBENCH_TURNS, type BookRecord, type PersonaSelection, type WorkbenchInput, type WorkbenchRecord, type WorkbenchSummary } from '@shared/contracts'
+import { followupHistory } from './conversation-session'
 import { copy } from '@shared/copy'
 import { readableError } from './readable-error'
 import { LlmEventBuffer, subscribeToBufferedLlmEvents } from './llm-event-buffer'
@@ -237,8 +238,7 @@ export function useWorkbenches(books: BookRecord[], libraryReady: boolean, visib
       const historyTurns = prior.filter((turn) => turn.status === 'completed' && turn.answer && turn.bookIds.every((bookId) => bookIds.includes(bookId))).slice(-15)
       await window.readerApi.startLlm({ requestId, conversationId: id, scope: 'books', bookIds, action: 'ask', question,
         ...(persona ? { persona: persona.prompt } : {}), webSearch: record.webSearch,
-        history: historyTurns.flatMap((turn) => [{ role: 'user', content: turn.question }, { role: 'assistant', content: turn.answer.slice(-20_000) }]),
-        historyCandidateMessages: Math.min(prior.length * 2, 1_000_000), historyCandidateTruncated: historyTurns.some((turn) => turn.answer.length > 20_000) })
+        historyCandidateMessages: Math.min(prior.length * 2, 1_000_000), ...followupHistory(historyTurns) })
     } catch (error) {
       if (requests.current.get(requestId) !== id) return
       events.flush(requestId)

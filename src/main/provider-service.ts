@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { characters } from '@shared/book-context'
+import { MAX_MODEL_ID_LENGTH } from '@shared/contracts'
 import type {
   CreateProviderProfileInput,
   ProviderConfigurationInput,
@@ -34,7 +36,6 @@ const PROVIDER_TIMEOUT_MS = 15_000
 const PROVIDER_TEST_TIMEOUT_MS = 90_000
 const MAX_MODEL_LIST_BYTES = 2 * 1024 * 1024
 const MAX_MODEL_COUNT = 2_000
-const MAX_MODEL_ID_LENGTH = 256
 
 export interface KeyProtector {
   isAvailable(): boolean
@@ -330,7 +331,7 @@ export class ProviderService {
         const id = (item as { id?: unknown }).id
         if (typeof id !== 'string') continue
         const normalized = id.trim()
-        if (!normalized || normalized.length > MAX_MODEL_ID_LENGTH) continue
+        if (!normalized || characters(normalized) > MAX_MODEL_ID_LENGTH) continue
         unique.add(normalized)
       }
       if (unique.size === 0) throw new AppError('PROVIDER_MODELS_EMPTY', copy('error.providerModelsEmpty'))

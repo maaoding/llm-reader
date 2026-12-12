@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { cleanupE2eWorkspace, createE2eWorkspace, launchReader } from './support/electron-app'
 import { enterReading, resizeWorkspace, showLibrary } from './support/workspace'
 
-test('copies live turns without persistence truncation and saves the same snapshot through both workspaces', async () => {
+function longAnswer(index: number): string {
+  return ('回答第 ' + index + ' 轮 [P1]，未知 [P99]。\n\n').padEnd(19_999, '甲') + '📚' + '完整长回答'.repeat(1_000) + '\n尾标-' + index
+}
+
+test('retains long answers through reload and exports the same snapshot through both workspaces', async () => {
   test.setTimeout(120_000)
   const workspace = await createE2eWorkspace('reader-conversation-markdown-')
   let application: ElectronApplication | undefined
@@ -24,7 +28,7 @@ test('copies live turns without persistence truncation and saves the same snapsh
       }
       count++
       response.writeHead(200, { 'content-type': 'text/event-stream' })
-      const text = hold ? '生成中的部分文字' : '回答第 ' + count + ' 轮 [P1]，未知 [P99]。\n\n' + '完整长回答'.repeat(5_000) + '\n尾标-' + count
+      const text = hold ? '生成中的部分文字' : longAnswer(count)
       response.write('data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n')
       if (hold) { held.push(response); return }
       response.end('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
@@ -80,6 +84,14 @@ test('copies live turns without persistence truncation and saves the same snapsh
       await expect(sidebar.getByTestId('answer-current')).toContainText('尾标-' + (question === '第一问' ? 1 : 2))
       await expect(sidebar.getByTestId('conversation-copy')).toBeEnabled()
     }
+    const bookId = await page.evaluate(async () => (await window.readerApi.listBooks())[0].id)
+    await expect.poll(() => page.evaluate(async id => (await window.readerApi.getBookSession(id))?.turns.length, bookId)).toBe(2)
+    const saved = await page.evaluate(async id => (await window.readerApi.getBookSession(id))?.turns.map(turn => turn.answer), bookId)
+    expect(saved).toEqual([longAnswer(1), longAnswer(2)])
+    await page.reload()
+    await expect(page.locator('.workspace-shell')).toHaveAttribute('data-workspace-ready', 'true')
+    await enterReading(page)
+    await expect(sidebar.getByTestId('answer-current')).toContainText('尾标-2')
     await sidebar.getByTestId('followup-input').fill('这段草稿不应导出')
     await sidebar.getByTestId('answer-copy').last().click()
     let copied = await application.evaluate(({ clipboard }) => clipboard.readText())

@@ -1,5 +1,5 @@
 import { copy } from '@shared/copy'
-import { MAX_SESSION_TABS, MAX_WORKBENCH_BOOKS, MAX_WORKBENCH_TURNS, RECENT_BOOK_SESSION_QUERY_LIMIT } from '@shared/contracts'
+import { MAX_ANSWER_LENGTH, MAX_HISTORY_MESSAGE_LENGTH, MAX_MODEL_ID_LENGTH, MAX_SESSION_TURNS, MAX_SESSION_TABS, MAX_WORKBENCH_BOOKS, MAX_WORKBENCH_TURNS, RECENT_BOOK_SESSION_QUERY_LIMIT } from '@shared/contracts'
 import { z } from 'zod'
 import { requestSettingsFields } from '@shared/request-settings'
 import { searchDomainsSchema } from '@shared/web-search-settings'
@@ -193,7 +193,7 @@ export const contextSnapshotSchema = z.object({
   coverage: z.object({ covered: z.number().int().min(0).max(50_000), total: z.number().int().min(0).max(50_000) }),
   historySummary: z.object({ includedMessages: z.number().int().min(0).max(30), truncated: z.boolean() }).strict().optional(),
   rerank: z.object({
-    status: z.enum(['applied', 'skipped', 'fallback']), model: z.string().max(256),
+    status: z.enum(['applied', 'skipped', 'fallback']), model: z.string().max(MAX_MODEL_ID_LENGTH),
     candidateCount: z.number().int().min(0).max(60), elapsedMs: z.number().int().nonnegative().max(90_000),
     reason: z.enum(['ranked', 'disabled', 'not-ready', 'insufficient-candidates', 'configuration', 'timeout',
       'rate-limit', 'authentication', 'server', 'http', 'redirect', 'too-large', 'invalid-response', 'network'])
@@ -225,8 +225,8 @@ export const insightSchema = z
     selection: selectionSchema.nullable(),
     context: contextSnapshotSchema.optional(),
     question: z.string().max(20_000),
-    answer: z.string().min(1).max(2_000_000),
-    model: shortText(256),
+    answer: z.string().min(1).max(MAX_ANSWER_LENGTH),
+    model: shortText(MAX_MODEL_ID_LENGTH),
     persona: personaSelectionSchema.nullable().optional(),
     webSearch: z.enum(['off', 'auto']).optional()
   })
@@ -238,8 +238,8 @@ export const insightSchema = z
 
 export const archivedMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
-  content: z.string().min(1).max(2_000_000),
-  model: shortText(256).optional(),
+  content: z.string().min(1).max(MAX_ANSWER_LENGTH),
+  model: shortText(MAX_MODEL_ID_LENGTH).optional(),
   context: contextSnapshotSchema.optional(),
   persona: personaSelectionSchema.nullable().optional()
 })
@@ -265,9 +265,9 @@ const sessionTurnSchema = z.object({
   id: idSchema,
   action: z.enum(['explain', 'context', 'ask']),
   actionLabel: shortText(200),
-  question: z.string().max(2_000),
-  answer: z.string().max(20_000),
-  model: z.string().max(200),
+  question: z.string().max(20_000),
+  answer: z.string().max(MAX_ANSWER_LENGTH),
+  model: z.string().max(MAX_MODEL_ID_LENGTH),
   status: z.enum(['completed', 'error']),
   saved: z.boolean().optional(),
   error: z.string().max(2_000).optional(),
@@ -288,7 +288,7 @@ export const bookSessionSchema = z.object({
   scope: z.enum(['selection', 'book']),
   selection: selectionSchema.nullable(),
   draft: z.string().max(2_000),
-  turns: z.array(sessionTurnSchema).max(20),
+  turns: z.array(sessionTurnSchema).max(MAX_SESSION_TURNS),
   persona: personaSelectionSchema.nullable().optional(),
   webSearch: z.enum(['off', 'auto']).optional()
 }).strict().refine((session) => (
@@ -343,7 +343,7 @@ const providerProfileFields = {
   compatibility: z.enum(['auto', 'opencode-go']).default('auto'),
   name: z.string().trim().min(1).max(60),
   baseUrl: providerBaseUrlSchema,
-  model: shortText(256),
+  model: shortText(MAX_MODEL_ID_LENGTH),
   apiKey: z.string().trim().min(1).max(10_000).optional()
 }
 
@@ -361,7 +361,7 @@ export const providerConfigurationSchema = z.object({
   compatibility: z.enum(['auto', 'opencode-go']).default('auto'),
   profileId: providerProfileIdSchema.optional(),
   baseUrl: providerBaseUrlSchema,
-  model: shortText(256),
+  model: shortText(MAX_MODEL_ID_LENGTH),
   apiKey: z.string().trim().min(1).max(10_000).optional()
 })
 
@@ -387,7 +387,7 @@ const llmRequestBase = {
       .array(
         z.object({
           role: z.enum(['user', 'assistant']),
-          content: z.string().min(1).max(20_000)
+          content: z.string().min(1).max(MAX_HISTORY_MESSAGE_LENGTH)
         })
       )
       .max(30)
@@ -416,8 +416,8 @@ export const workbenchSchema = createWorkbenchSchema.extend({
     id: z.uuid({ version: 'v4' }),
     bookIds: workbenchBookIds.refine((ids) => ids.length > 0),
     question: z.string().trim().min(1).max(2_000),
-    answer: z.string().max(2_000_000),
-    model: z.string().max(256),
+    answer: z.string().max(MAX_ANSWER_LENGTH),
+    model: z.string().max(MAX_MODEL_ID_LENGTH),
     status: z.enum(['queued', 'streaming', 'completed', 'error']),
     error: z.string().max(2_000).optional(),
     context: contextSnapshotSchema.optional(),

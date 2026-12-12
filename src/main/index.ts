@@ -114,6 +114,7 @@ async function initialize(): Promise<void> {
   const libraryData = storage.directory
   database = new AppDatabase(join(libraryData, 'reader.sqlite3'))
   library = new LibraryService(database, join(libraryData, 'library'))
+  await library.recoverPendingFiles()
   provider = new ProviderService(
     database,
     new ElectronKeyProtector(),

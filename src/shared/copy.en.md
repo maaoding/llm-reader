@@ -459,6 +459,7 @@
 | assistant.viewsAria | Reading assistant views |
 | assistant.tabCurrent | Current chat |
 | assistant.closeTab | Close session tab |
+| assistant.closeTabBusy | Wait for the answer or stop generation before closing this tab. |
 | assistant.emptyTitle | Select a passage to start |
 | assistant.emptyDetail | Answers use the current selection and nearby passages. |
 | assistant.sourceTitle | Selected passage |
@@ -816,6 +817,7 @@
 | library.deletedToast | Deleted “{title}”. |
 | library.alreadyRemoved | This book is no longer in the library. |
 | library.deleteFailed | Could not delete the book. |
+| library.bookWriteFailed | Could not save the complete book. Check disk space and write access to the library, then try again. |
 | bookDetails.title | Book details |
 | bookDetails.closeAria | Close book details |
 | bookDetails.openAria | View details of “{title}” |

@@ -618,6 +618,12 @@ export interface ChatMessage {
   content: string
 }
 
+/** Text limits count Unicode code points, matching the IPC string schemas. */
+export const MAX_ANSWER_LENGTH = 2_000_000
+export const MAX_MODEL_ID_LENGTH = 256
+export const MAX_HISTORY_MESSAGE_LENGTH = 20_000
+export const MAX_SESSION_TURNS = 20
+
 interface LlmRequestBase {
   requestId: string
   conversationId: string

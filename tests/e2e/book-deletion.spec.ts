@@ -1,6 +1,7 @@
 import { showLibrary, enterReading } from './support/workspace'
 import { expect, test, type ElectronApplication } from '@playwright/test'
-import { readdir } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   cleanupE2eWorkspace,
@@ -21,6 +22,37 @@ async function expectStoredTxtRemoved(userData: string): Promise<void> {
     })
     .toEqual([])
 }
+
+test('repairs a partial import and restores the readable book on startup after an interrupted deletion', async () => {
+  const workspace = await createE2eWorkspace('llm-reader-recover-delete-')
+  let application: ElectronApplication | undefined
+  try {
+    const library = join(workspace.userData, 'library')
+    const bytes = await readFile(fixture)
+    const stored = join(library, createHash('sha256').update(bytes).digest('hex') + '.txt')
+    await mkdir(library, { recursive: true })
+    await writeFile(stored, bytes.subarray(0, 5))
+    const first = await launchReader({ userData: workspace.userData, importPath: fixture })
+    application = first.application
+    await expect(first.page.getByTestId('book-item')).toHaveCount(1)
+    expect((await readFile(stored)).equals(bytes)).toBe(true)
+    const bookId = await first.page.evaluate(async () => (await window.readerApi.listBooks())[0].id)
+    await application.close()
+    application = undefined
+    // Simulate a shutdown after staging the file but before deleting its SQLite row.
+    await rename(stored, join(library, '.llm-delete-' + bookId + '.tmp'))
+    const next = await launchReader({ userData: workspace.userData })
+    application = next.application
+    await showLibrary(next.page)
+    await next.page.getByTestId('book-item').click()
+    await enterReading(next.page)
+    await expect(next.page.getByTestId('reader-host')).toContainText('复杂概念')
+    expect((await readFile(stored)).equals(bytes)).toBe(true)
+    expect((await readdir(library)).filter(name => name.endsWith('.tmp'))).toEqual([])
+  } finally {
+    await cleanupE2eWorkspace(application, workspace.root)
+  }
+})
 
 test('deletes an unopened book from its details modal and keeps it gone after restart', async () => {
   test.setTimeout(120_000)
