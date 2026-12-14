@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { ContextSnapshot } from '../../src/shared/contracts'
 import type {} from '../../src/renderer/src/global'
 import { cleanupE2eWorkspace, createE2eWorkspace, launchReader, restartReader } from './support/electron-app'
-import { enterReading, resizeWorkspace, showLibrary, jumpToPassage } from './support/workspace'
+import { enterReading, resizeWorkspace, showLibrary, currentConversationHit } from './support/workspace'
 import { createCoveredEpubFixture } from './fixtures/covered-epub'
 
 let server: Server, endpoint = ''
@@ -23,6 +23,7 @@ test.beforeAll(async () => {
         const context = JSON.parse(body.messages.at(-1)!.content.split('\n')[1]) as ContextSnapshot
         answers.push({ context, history: body.messages.slice(1, -1).map((message) => message.content) })
         content = context.passages.map((passage) => `《${passage.bookTitle}》的原文依据。[${passage.id}]`).join('\n\n')
+        if (context.books?.length === 2) content += '\n\n两本书都提醒我们，群体意见无法代替对证据的独立核验。'.repeat(24)
       }
       if (system.includes('你是阅读助手')) {
         res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -308,7 +309,20 @@ test('creates an independent workbench, cites two books, keeps reading drafts an
     await expect(persona).toBeDisabled()
     expect(new Set(answers.at(-1)!.context.passages.map((passage) => passage.bookId))).toEqual(new Set(ids.map((book) => book.id)))
 
-    await jumpToPassage(page.getByTestId('workbench-turn').getByTestId('citation-valid').filter({ hasText: titles[1] }).first())
+    await page.getByTestId('workbench-search-open').click()
+    const find = page.getByTestId('conversation-search-input')
+    await expect(find).toBeFocused()
+    await find.fill('独立核验')
+    const count = page.getByTestId('conversation-search-count')
+    await expect(count).toHaveText('1/24')
+    await find.press('Enter')
+    await expect(count).toHaveText('2/24')
+    await expect.poll(() => currentConversationHit(page, '.workbench-turn')).toBe('独立核验')
+    const reference = page.getByTestId('workbench-turn').getByTestId('citation-valid').filter({ hasText: titles[1] }).first()
+    await reference.click()
+    const referenceTop = () => reference.evaluate((node) => node.getBoundingClientRect().top - node.closest('.workbench-turns')!.getBoundingClientRect().top)
+    const before = await referenceTop()
+    await page.getByTestId('source-preview-jump').click()
     await expect(page.locator('.workspace-shell')).toHaveAttribute('data-page', 'reading')
     await expect(page.getByTestId('reader-host')).toContainText('证据比人数更重要')
     await expect(page.getByTestId('return-workbench')).toHaveCount(0)
@@ -316,7 +330,21 @@ test('creates an independent workbench, cites two books, keeps reading drafts an
     await page.getByTestId('nav-workbenches').click()
     await expect(page.getByTestId('workbench-detail')).toBeVisible()
     await expect(page.getByTestId('workbench-stop')).toHaveCount(0)
+    await expect(find).toHaveValue('独立核验')
+    await expect(count).toHaveText('2/24')
+    await expect.poll(async () => Math.abs(await referenceTop() - before)).toBeLessThan(2)
+    await expect(page.getByTestId('source-preview')).toHaveCount(0)
+    await find.press('Escape')
+    await expect(page.getByTestId('workbench-search-open')).toBeFocused()
     await expect.poll(() => page.evaluate(async () => (await window.readerApi.listWorkbenches())[0].turns[0].status)).toBe('completed')
+    const turns = page.locator('.workbench-turns')
+    await turns.evaluate((node) => { node.scrollTop = 0 })
+    const jump = page.getByTestId('workbench-detail').getByTestId('jump-to-latest')
+    await expect(jump).toHaveText('回到最新')
+    await page.screenshot({ path: test.info().outputPath('workbench-jump.png'), animations: 'disabled', scale: 'css' })
+    await jump.click()
+    await expect.poll(() => turns.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+    await expect(jump).toBeHidden()
     const originalWorkbench = await page.evaluate(async () => (await window.readerApi.listWorkbenches())[0])
     expect(originalWorkbench.turns[0].context?.books).toHaveLength(2)
     expect(originalWorkbench.turns[0].persona?.name).toBe('对读助手')

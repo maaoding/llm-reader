@@ -15,8 +15,9 @@ import { useSelectionToolbar } from './use-selection-toolbar'
 import { useProviderConnection, providerStatusLabel } from './use-provider-connection'
 import { useConversationRequests } from './use-conversation-requests'
 import { useReaderSearch } from './use-reader-search'
+import { useReaderDrawer } from './use-reader-drawer'
 import { focusSearchInput, isFindShortcut } from './search-shortcuts'
-import { ReaderSearchPanel } from './ReaderSearchPanel'
+import { ReaderSearchNavigation, ReaderSearchPanel } from './ReaderSearchPanel'
 import { useAppClose } from './use-app-close'
 import { useReadingFullscreen } from './use-reading-fullscreen'
 import { useConversationSessions } from './use-conversation-sessions'
@@ -27,7 +28,8 @@ import { isTextReadingMode, readTextReadingMode, saveTextReadingMode } from './t
 import { WebSearchControl } from './WebSearchControl'
 import { PersonaSessionControl } from './AssistantPersonaSettings'
 import { defaultPersona, MAX_PERSONAS, persistPersonaSettings, personaFromPreset, readPersonaSettings } from './assistant-personas'
-import { RecentConversations, type RecentConversationOutcome } from './RecentConversations'
+import { RecentConversations, type RecentConversationOutcome, type RecentSelection } from './RecentConversations'
+import { useResultReturn, type ResultPosition } from './use-result-return'
 import { ReadingAssistant } from './ReadingAssistant'
 import { providerIsConfigured } from '@shared/request-settings'
 import {
@@ -93,13 +95,13 @@ import InsightsView from './InsightsView'
 import WorkbenchesView, { ArchiveViewSwitch } from './WorkbenchesView'
 import { useWorkbenches } from './use-workbenches'
 import { readableError } from './readable-error'
-import { normalizeNeedle } from './highlight'
+import { useAnswerReturn } from './use-answer-return'
+import { recentConversationHit, type ConversationHit } from './conversation-search'
 import { assistantActionLabel } from './assistant-actions'
 import { loadReaderAdapter } from './readers/reader-loader'
 import {
   readerTitle,
   type ReaderAdapter,
-  type ReaderSearchResult,
   type ReaderSelectionDraft,
   type ReaderImageRegionDraft,
   type ReaderTitleCopy,
@@ -107,7 +109,9 @@ import {
 } from './readers/types'
 
 type AssistantDialogView = 'conversation' | 'insights'
+const conversationKey = (tab: ConversationTab) => tab.id + ':' + tab.conversationId
 type LeftView = 'library' | 'toc' | 'highlights' | 'search'
+const COMPACT_WINDOW = '(width < 1180px)'
 type LoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 function titleFromOriginalName(originalName: string, fallback: string): string {
@@ -187,10 +191,17 @@ export default function App(): ReactNode {
   const workspaceRestored = useRef(false)
   // 首帧就要渲染标签条，与 initialWorkspace 读同一条记录。
   const [bookTabs, setBookTabs] = useState<BookTabState[]>(() => readWorkspaceState().tabs)
-  const [compactWindow, setCompactWindow] = useState(() => window.innerWidth < 1180)
+  const [compactWindow, setCompactWindow] = useState(() => window.matchMedia(COMPACT_WINDOW).matches)
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
   const [draggingSessionTabId, setDraggingSessionTabId] = useState<string | null>(null)
-  const [conversationQuery, setConversationQuery] = useState('')
+  const [conversationSearchTarget, setConversationSearchTarget] = useState<HTMLDivElement | null>(null)
+  const conversationReturn = useAnswerReturn()
+  const workbenchReturn = useAnswerReturn()
+  const archiveReturn = useResultReturn()
+  const recentReturn = useResultReturn()
+  const { remember: rememberArchive } = archiveReturn
+  const { remember: rememberConversation, openHit } = conversationReturn
+  const { remember: rememberWorkbench } = workbenchReturn
   const [pendingClearSession, setPendingClearSession] = useState(false)
   const [workspaceReady, setWorkspaceReady] = useState(false)
   const [selection, setSelection] = useState<ReaderSource | null>(null)
@@ -281,7 +292,7 @@ export default function App(): ReactNode {
     setPreparationBookId(bookId)
   }, [])
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 1179px)')
+    const media = window.matchMedia(COMPACT_WINDOW)
     const update = () => {
       setCompactWindow(media.matches); setLeftPanelOpen(false)
     }
@@ -296,11 +307,23 @@ export default function App(): ReactNode {
   }, [activeBook])
 
   const searchAnalysis = activeBook ? analysis.states[activeBook.id] : undefined
+  const clearNavigationHighlight = useCallback(() => {
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = null
+    adapterRef.current?.clearHighlight()
+  }, [])
   const readerSearch = useReaderSearch({
     adapterRef, activeBookRef, visible: page === 'reading' && leftPanelOpen && leftView === 'search',
+    onDismissResult: clearNavigationHighlight,
     settingsVersion: analysis.settingsVersion, documentJobId: searchAnalysis?.document?.jobId, indexStatus: searchAnalysis?.semantic?.status
   })
-  const { resetSearch, invalidateSearch, searchInputRef } = readerSearch
+  const { resetSearch, invalidateSearch, searchInputRef, dismissResult } = readerSearch
+  const { container: drawerRef, filter: highlightFilter, setFilter: setHighlightFilter } = useReaderDrawer(
+    activeBook?.id, leftView, page === 'reading' && leftPanelOpen, readerSearch
+  )
+  useLayoutEffect(() => {
+    if (page !== 'reading') dismissResult()
+  }, [page, dismissResult])
 
   const pushToast = useCallback((message: string, tone: ToastState['tone'] = 'neutral'): void => {    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ id: Date.now(), tone, message })
@@ -584,7 +607,7 @@ export default function App(): ReactNode {
           setImageRegionDraft(draft)
         },
         onDisplaySettings: (trigger) => { if (isCurrent()) openSettings('reading', trigger) },
-        onInternalNavigation: () => { if (isCurrent()) chapterTitleOverrideRef.current = null },
+        onInternalNavigation: () => { if (isCurrent()) { dismissResult(); chapterTitleOverrideRef.current = null } },
         onNotice: ({ message, tone }) => { if (isCurrent()) pushToast(message, tone === 'info' ? 'neutral' : 'error') }
       })
       adapterRef.current = adapter
@@ -633,7 +656,7 @@ export default function App(): ReactNode {
       setBookState('error')
       setBookError(readableError(error, copy('reader.openFailed')))
     }
-  }, [commitConversationTabs, destroyReader, dismissToast, ensureLiveTab, focusConversationTab, isHighlightEditorOpen, pushToast, refreshHighlights, refreshInsights, scheduleProgress, openSettings, resetSearch])
+  }, [commitConversationTabs, destroyReader, dismissResult, dismissToast, ensureLiveTab, focusConversationTab, isHighlightEditorOpen, pushToast, refreshHighlights, refreshInsights, scheduleProgress, openSettings, resetSearch])
 
   const changeTextReadingMode = useCallback(async (mode: TextReadingMode): Promise<void> => {
     if (!isTextReadingMode(mode)) return
@@ -806,6 +829,12 @@ export default function App(): ReactNode {
         if (input) {
           event.preventDefault()
           focusSearchInput(input)
+        } else {
+          const search = assistantDialogRef.current?.querySelector<HTMLButtonElement>('.workbench-search-open')
+          if (search) {
+            event.preventDefault()
+            search.click()
+          }
         }
         return
       }
@@ -979,20 +1008,32 @@ export default function App(): ReactNode {
     submitTabQuestion(tab.id)
   }
 
-  const navigateToAnchor = useCallback(async (anchor: string, showSelection = false, chapterTitle?: string): Promise<void> => {
+  const navigateToAnchor = useCallback(async (
+    anchor: string, showSelection = false, chapterTitle?: string | ReaderTitleCopy, currentSearch?: () => boolean
+  ): Promise<boolean> => {
+    const adapter = adapterRef.current
+    if (!adapter) return false
+    const isCurrent = () => adapterRef.current === adapter && (!currentSearch || currentSearch())
+    if (!currentSearch) dismissResult()
     setOcrReadingOpen(false)
     setPage('reading')
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-    const adapter = adapterRef.current
-    if (!adapter) return
+    if (!isCurrent()) return false
     try {
-      let selected = false
-      if (showSelection) selected = await adapter.selectAnchor(anchor)
+      if (currentSearch) {
+        adapter.clearSelection()
+        setSelection(null)
+      }
+      const selected = showSelection && await adapter.selectAnchor(anchor)
+      if (!isCurrent()) return false
       if (!selected) {
-        await adapter.goTo(anchor)
+        await adapter.goTo(anchor, isCurrent)
+        if (!isCurrent()) return false
         if (showSelection) await adapter.selectAnchor(anchor)
       }
-      await adapter.highlight(anchor)
+      if (!isCurrent()) return false
+      await adapter.highlight(anchor, isCurrent)
+      if (!isCurrent()) return false
       if (chapterTitle) {
         chapterTitleOverrideRef.current = chapterTitle
         setCurrentChapterLabel(chapterTitle)
@@ -1003,52 +1044,56 @@ export default function App(): ReactNode {
         adapter.clearHighlight()
         highlightTimerRef.current = null
       }, 2_800)
+      return true
     } catch (error) {
-      pushToast(readableError(error, copy('reader.navigateSourceFailed')), 'error')
+      if (isCurrent()) pushToast(readableError(error, copy('reader.navigateSourceFailed')), 'error')
+      return false
     }
-  }, [pushToast])
+  }, [dismissResult, pushToast])
 
   const navigateConversationSource = useCallback((anchor: string, chapterTitle?: string): void => {
+    if (!adapterRef.current) return
+    rememberConversation()
     void navigateToAnchor(anchor, false, chapterTitle)
-  }, [navigateToAnchor])
+  }, [navigateToAnchor, rememberConversation])
 
   const navigateToSidebarAnswerSource = useCallback((anchor: string, chapterTitle?: string): void => {
     dismissReadingGuide('answer')
-    navigateConversationSource(anchor, chapterTitle)
-  }, [dismissReadingGuide, navigateConversationSource])
+    void navigateToAnchor(anchor, false, chapterTitle)
+  }, [dismissReadingGuide, navigateToAnchor])
 
   const navigateWorkbenchSource = useCallback(async (bookId: string, anchor: string, chapterTitle?: string): Promise<void> => {
     const book = books.find((item) => item.id === bookId)
     if (!book) { pushToast(copy('workbench.missingSource'), 'error'); return }
+    rememberWorkbench()
     await openBook(book, 'reading', { focusLiveTab: false })
     if (activeBookRef.current?.id === bookId && adapterRef.current) {
       setPage('reading')
       await navigateToAnchor(anchor, false, chapterTitle)
     }
-  }, [books, navigateToAnchor, openBook, pushToast])
+  }, [books, navigateToAnchor, openBook, pushToast, rememberWorkbench])
 
-  const navigateToSearchResult = useCallback(async (result: ReaderSearchResult): Promise<void> => {
-    const label = result.chapterTitleCopy ?? result.chapterTitle
-    chapterTitleOverrideRef.current = label
-    await navigateToAnchor(result.anchor)
-    setCurrentLocator(result.anchor)
-    setCurrentChapterLabel(label)
-    setCurrentChapterProgress(0)
-  }, [navigateToAnchor])
+  const navigateToSearchResult = async (index: number): Promise<void> => {
+    const viewRevision = leftViewRevisionRef.current
+    const jumped = await readerSearch.navigateResult(index, (result, isCurrent) =>
+      navigateToAnchor(result.anchor, false, result.chapterTitleCopy ?? result.chapterTitle, isCurrent))
+    if (jumped && compactWindow && leftViewRevisionRef.current === viewRevision) setLeftPanelOpen(false)
+  }
 
   const navigateOcrPage = useCallback(async (pageNumber: number): Promise<void> => {
     const adapter = adapterRef.current
     if (!adapter) return
+    dismissResult()
     adapter.clearSelection(); setSelection(null)
     chapterTitleOverrideRef.current = null
     await adapter.goTo(`pdfpos:${pageNumber}:0`)
-  }, [])
+  }, [dismissResult])
   const closeOcrReader = useCallback((restoreFocus = true): void => {
     adapterRef.current?.clearSelection(); setSelection(null); setOcrReadingOpen(false)
     if (restoreFocus) requestAnimationFrame(() => ocrReadingToggleRef.current?.focus({ preventScroll: true }))
   }, [])
 
-  const openInsight = useCallback(async (insight: InsightArchivePreview, signal: AbortSignal): Promise<void> => {
+  const openInsight = useCallback(async (insight: InsightArchivePreview, signal: AbortSignal, position: ResultPosition, hit?: ConversationHit): Promise<void> => {
     const isCurrent = (): boolean => !signal.aborted && !closingRef.current &&
       !deletingBooksRef.current.has(insight.bookId) && !deletingInsightsRef.current.has(insight.id)
     if (!isCurrent()) return
@@ -1086,6 +1131,10 @@ export default function App(): ReactNode {
     }
     // 先进入对话页，目标书籍在后台打开，避免先跳到书籍页面。
     markArchiveOpened(insight.id)
+    rememberArchive(position)
+    if (hit && (hit.field === 'quote' || tab.turns[0]?.[hit.field] === insight[hit.field])) {
+      openHit(conversationKey(tab), { ...hit, turnId: tab.turns[0]?.id })
+    }
     focusConversationTab(tab.id)
     setPage('conversation')
     if (!book || activeBookRef.current?.id === insight.bookId) return
@@ -1095,7 +1144,7 @@ export default function App(): ReactNode {
     if (activeBookRef.current?.id === insight.bookId && !adapterRef.current) {
       pushToast(copy('reader.openFailed'), 'error')
     }
-  }, [books, commitConversationTabs, conversationTabsRef, focusConversationTab, markArchiveOpened, openBook, pushToast])
+  }, [books, commitConversationTabs, conversationTabsRef, focusConversationTab, markArchiveOpened, openBook, openHit, pushToast, rememberArchive])
 
   const activateSessionTab = useCallback(async (tabId: string): Promise<void> => {
     const tab = conversationTabsRef.current.find((candidate) => candidate.id === tabId)
@@ -1122,12 +1171,11 @@ export default function App(): ReactNode {
     const adapter = adapterRef.current
     if (!adapter) return
     try {
-      if (highlightTimerRef.current) {
-        clearTimeout(highlightTimerRef.current)
-        highlightTimerRef.current = null
-      }
-      adapter.clearHighlight()
+      dismissResult()
+      clearNavigationHighlight()
       await adapter.goTo(href)
+      if (adapterRef.current !== adapter) return
+      if (compactWindow) setLeftPanelOpen(false)
       if (chapterTitle) {
         chapterTitleOverrideRef.current = chapterTitle
         setCurrentChapterLabel(chapterTitle)
@@ -1137,27 +1185,26 @@ export default function App(): ReactNode {
     } catch (error) {
       pushToast(readableError(error, copy('reader.navigateChapterFailed')), 'error')
     }
-  }, [pushToast])
+  }, [clearNavigationHighlight, compactWindow, dismissResult, pushToast])
 
   const returnToReading = useCallback(async (): Promise<void> => {
     const target = naturalPositionRef.current.locator
     const adapter = adapterRef.current
     if (!target || !adapter) return
     try {
-      if (highlightTimerRef.current) {
-        clearTimeout(highlightTimerRef.current)
-        highlightTimerRef.current = null
-      }
-      adapter.clearHighlight()
+      dismissResult()
+      clearNavigationHighlight()
       const chapter = naturalChapterRef.current
       chapterTitleOverrideRef.current = chapter?.title ?? null
       await adapter.goTo(target)
+      if (adapterRef.current !== adapter) return
+      if (compactWindow) setLeftPanelOpen(false)
       setCurrentLocator(target)
       if (chapter) { setCurrentChapterLabel(chapter.title); setCurrentChapterHref(chapter.href); setCurrentChapterProgress(chapter.progress) }
     } catch (error) {
       pushToast(readableError(error, copy('reader.navigateChapterFailed')), 'error')
     }
-  }, [pushToast])
+  }, [clearNavigationHighlight, compactWindow, dismissResult, pushToast])
 
   const saveSelectionHighlight = async (): Promise<void> => {
     if (!selection || isPdfImageRegion(selection) || !activeBook) return
@@ -1397,7 +1444,7 @@ export default function App(): ReactNode {
     }
   }, [conversationTabsRef, provider.model, pushToast, refreshInsights, updateConversationTab])
 
-  const activeConversationTab = conversationTabs.find((tab) => tab.id === activeTabId)
+  const activeConversationTab = useMemo(() => conversationTabs.find((tab) => tab.id === activeTabId), [conversationTabs, activeTabId])
   const sidebarTab = activeBook
     ? activeConversationTab?.bookId === activeBook.id ? activeConversationTab : conversationTabs.find((tab) => tab.kind === 'live' && tab.bookId === activeBook.id)
     : undefined
@@ -1469,7 +1516,7 @@ export default function App(): ReactNode {
     return window.readerApi.listRecentBookSessions(tab.bookId)
   }
   const restoreRecentConversation = async (
-    bookId: string, conversationId: string, signal: AbortSignal, keepReading = false
+    bookId: string, conversationId: string, signal: AbortSignal, result?: RecentSelection, keepReading = false
   ): Promise<RecentConversationOutcome> => {
     const book = books.find((item) => item.id === bookId)
     if (!book) return 'missing'
@@ -1481,19 +1528,20 @@ export default function App(): ReactNode {
     const tabId = await restoreRecentSession(book, conversationId, isCurrent, hasConversationRequest)
     if (tabId === null) return 'missing'
     if (!tabId || !isCurrent()) return 'blocked'
-    setConversationQuery(''); setPendingClearSession(false)
+    recentReturn.remember(result?.position ?? null)
+    setPendingClearSession(false)
     if (keepReading && activeBookRef.current?.id === bookId) focusConversationTab(tabId)
-    else await activateSessionTab(tabId)
+    else {
+      const tab = conversationTabsRef.current.find((item) => item.id === tabId && item.conversationId === conversationId)
+      const hit = result?.hit && tab && recentConversationHit(tab.turns, result.hit)
+      if (tab && hit) openHit(conversationKey(tab), hit)
+      await activateSessionTab(tabId)
+      if (hit) return 'restored'
+    }
     requestAnimationFrame(() => { if (activeTabIdRef.current === tabId) focusAssistantComposer() })
     return 'restored'
   }
-  const conversationNeedle = normalizeNeedle(conversationQuery)
   const activeConversationBook = books.find((book) => book.id === activeConversationTab?.bookId)
-  const conversationMatches = useMemo(() => {
-    if (!conversationNeedle) return 0
-    return (activeConversationTab?.turns ?? []).filter((turn) => [turn.question, turn.answer, turn.selection && !isPdfImageRegion(turn.selection) ? turn.selection.quote : '']
-      .some((value) => value.toLocaleLowerCase('zh-CN').includes(conversationNeedle))).length
-  }, [activeConversationTab, conversationNeedle])
   const canAskTab = (tab: ConversationTab | undefined): boolean => Boolean(tab && (tab.kind !== 'live' || loadedSessions.has(tab.bookId)) &&
     providerIsConfigured(provider) && !streamingRequestId(tab) && (tab.scope === 'book' ? analysis.states[tab.bookId]?.document?.status === 'ready' : tab.selection))
   const canAskSidebar = canAskTab(sidebarTab)
@@ -1729,7 +1777,7 @@ export default function App(): ReactNode {
             setLibraryQuery(event.target.value)
           }}
         /></label>
-          <RecentConversations disabled={libraryState !== 'ready' || closing} onRestore={restoreRecentConversation} />
+          <RecentConversations resultReturn={recentReturn} disabled={libraryState !== 'ready' || closing} onRestore={restoreRecentConversation} />
           <button className="primary-button" data-testid="import-book" type="button" disabled={importing} onClick={(event) => void importBooks(event.currentTarget)}><Import size={17} />{copy(importing ? 'library.importing' : 'library.import')}</button></header>}
         {page === 'library' && resumeBook && (
           <div className="library-resume" data-testid="library-resume">
@@ -1739,7 +1787,7 @@ export default function App(): ReactNode {
             <button className="secondary-button" data-testid="library-resume-open" type="button" onClick={() => void openBook(resumeBook, 'reading')}>{copy('workspace.continue')}</button>
           </div>
         )}
-        <div className="sidebar-content">
+        <div className="sidebar-content" ref={drawerRef}>
           {page === 'library' && (
             <div className="library-list" data-testid="library-list" ref={libraryListRef}>
               {libraryState === 'loading' && (
@@ -1808,15 +1856,16 @@ export default function App(): ReactNode {
 
           {page === 'reading' && leftView === 'highlights' && (
             <HighlightsPanel key={activeBook?.id} bookId={activeBook?.id} records={highlights}
+              filter={highlightFilter} onFilterChange={setHighlightFilter}
               loading={highlightsLoading} error={highlightsError} pendingDeleteId={pendingDeleteHighlightId}
               onRetry={() => { if (activeBook) void refreshHighlights(activeBook.id) }}
-              onNavigate={(anchor) => void navigateToAnchor(anchor, true)}
+              onNavigate={async (anchor) => { if (await navigateToAnchor(anchor, true) && compactWindow) setLeftPanelOpen(false) }}
               onEdit={highlightEditor.open} onDelete={(id) => void deleteHighlight(id)}
               onConfirmDelete={setPendingDeleteHighlightId} />
           )}
 
           {page === 'reading' && leftView === 'search' && <ReaderSearchPanel search={readerSearch} uiLanguage={uiLanguage}
-            onNavigate={(result) => void navigateToSearchResult(result)} />}
+            onNavigate={navigateToSearchResult} />}
         </div>
 
 
@@ -1884,6 +1933,10 @@ export default function App(): ReactNode {
             </div>
           )}
 
+          {page === 'reading' && bookState === 'ready' && !selection && !selectionDraft && !imageRegionDraft &&
+            !ocrReadingOpen && !(compactWindow && leftPanelOpen) &&
+            <ReaderSearchNavigation search={readerSearch} onNavigate={navigateToSearchResult} />}
+
           {selection && bookState === 'ready' && (
             <div
               className="selection-toolbar"
@@ -1914,10 +1967,11 @@ export default function App(): ReactNode {
         container={assistantContainer}
         inactive={page !== 'reading' || Boolean(sidebarTab && changingSessions.includes(sidebarTab.id))}
         actions={page === 'reading' && sidebarTab?.kind === 'live' && <RecentConversations
+          resultReturn={recentReturn}
           key={`${sidebarTab.id}:${sidebarTab.conversationId}`}
           current={{ bookId: sidebarTab.bookId, conversationId: sidebarTab.conversationId, onList: () => listRecentConversations(sidebarTab) }}
           disabled={!loadedSessions.has(sidebarTab.bookId) || Boolean(streamingRequestId(sidebarTab)) || changingSessions.includes(sidebarTab.id)}
-          onRestore={(bookId, conversationId, signal) => restoreRecentConversation(bookId, conversationId, signal, true)} />}
+          onRestore={(bookId, conversationId, signal, result) => restoreRecentConversation(bookId, conversationId, signal, result, true)} />}
         notice={!assistantDialogOpen && pendingActionVisible && pendingSelectionAction && <section className="pending-selection-action" data-testid="pending-selection-action" role="status">
           <button className="icon-button guide-dismiss" type="button" data-testid="pending-action-dismiss" aria-label={copy('guide.cancelAction')} onClick={() => setPendingSelectionAction(null)}><X size={14} /></button>
           <p>{copy(providerIsConfigured(provider) ? 'guide.pendingReady' : 'guide.pendingModel')}</p>
@@ -1926,7 +1980,7 @@ export default function App(): ReactNode {
             {providerIsConfigured(provider) ? pendingActionLabel : copy('preparation.configureModel')}
           </button>
         </section>}
-        conversationKey={sidebarTab ? sidebarTab.id + ':' + sidebarTab.conversationId : 'empty-sidebar'}
+        conversationKey={sidebarTab ? conversationKey(sidebarTab) : 'empty-sidebar'}
         conversation={assistantDialogOpen ? undefined : {
           emptyState: !pendingActionVisible && readingGuide.showReading && bookState === 'ready' ? <ReadingGuide
             onDismiss={() => readingGuide.dismiss('reading')}
@@ -2041,22 +2095,10 @@ export default function App(): ReactNode {
                   )
                 })}
               </div>
-              {assistantDialogView === 'conversation' && (
-                <label className="assistant-session-search" data-testid="conversation-search">
-                  <Search size={14} />
-                  <input
-                    data-testid="conversation-search-input"
-                    type="search"
-                    value={conversationQuery}
-                    onChange={(event) => setConversationQuery(event.target.value)}
-                    placeholder={copy('assistant.searchConversation')}
-                    aria-label={copy('assistant.searchConversation')}
-                  />
-                  {conversationNeedle && <small data-testid="conversation-search-count">{copy('assistant.searchTurns', { count: conversationMatches })}</small>}
-                </label>
-              )}
+              {assistantDialogView === 'conversation' && <div className="conversation-search-slot" ref={setConversationSearchTarget} />}
               {assistantDialogView === 'conversation' && activeConversationTab?.kind === 'live' && <div className="conversation-markdown-slot" ref={setConversationMarkdownTarget} inert={changingSessions.includes(activeConversationTab.id)} />}
               {assistantDialogView === 'conversation' && activeConversationTab?.kind === 'live' && <RecentConversations
+                resultReturn={recentReturn}
                 key={`${activeConversationTab.id}:${activeConversationTab.conversationId}`}
                 current={{ bookId: activeConversationTab.bookId, conversationId: activeConversationTab.conversationId, onList: () => listRecentConversations(activeConversationTab) }}
                 disabled={!loadedSessions.has(activeConversationTab.bookId) || Boolean(streamingRequestId(activeConversationTab)) || changingSessions.includes(activeConversationTab.id)}
@@ -2075,9 +2117,11 @@ export default function App(): ReactNode {
             </nav>}
             <div className="assistant-dialog-body" inert={assistantDialogView === 'conversation' && Boolean(activeConversationTab && changingSessions.includes(activeConversationTab.id))}>
               {assistantDialogView === 'insights' ? (archiveView === 'workbenches' ? <WorkbenchesView
+                answerReturn={workbenchReturn}
                 controller={workbenches} books={books} coverCache={coverCache} states={analysis.states} refresh={analysis.refresh} settingsVersion={analysis.settingsVersion} provider={provider} personas={personaSettings} webSearchEnabled={webSearchEnabled} onSavePersonaAs={savePersonaAs} onArchiveViewChange={setArchiveView}
                 onPrepare={(id) => openPreparation(id)} onNavigate={navigateWorkbenchSource} onConfigure={(trigger) => openSettings('model', trigger)} /> :
                 <InsightsView
+                  resultReturn={archiveReturn}
                   viewSwitch={<ArchiveViewSwitch value={archiveView} onChange={setArchiveView} />}
                   insights={insights}
                   loading={insightsLoading}
@@ -2094,7 +2138,7 @@ export default function App(): ReactNode {
                 />
               ) : activeConversationTab ? (
                 <ConversationPane
-                  key={activeConversationTab.id + ':' + activeConversationTab.conversationId}
+                  key={conversationKey(activeConversationTab)}
                   markdownBook={activeConversationTab.kind === 'live' ? activeConversationBook : undefined}
                   bookTitle={activeConversationBook?.title}
                   markdownToolsTarget={conversationMarkdownTarget}
@@ -2120,7 +2164,7 @@ export default function App(): ReactNode {
                   onRegenerate={(turnId) => regenerateTurn(activeConversationTab, turnId)}
                   onEditQuestion={(turnId) => editTurnQuestion(activeConversationTab, turnId)}
                   canRegenerate={canAskWorkbench}
-                  searchNeedle={conversationNeedle}
+                  search={{ session: conversationKey(activeConversationTab), target: conversationSearchTarget, history: conversationReturn }}
                   onCancel={() => void cancelRequest(streamingRequestId(activeConversationTab))}
                   onSubmit={submitActiveQuestion}
                 />

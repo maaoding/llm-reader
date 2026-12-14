@@ -1,4 +1,4 @@
-import { showLibrary, enterReading } from './support/workspace'
+import { showLibrary, enterReading, currentConversationHit } from './support/workspace'
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -324,12 +324,12 @@ test('keeps two archive tabs independent and closes the active one back to curre
     // 拖拽只改顺序，不改变活动会话与草稿。
     await expect(followup).toHaveValue('第一份未发送草稿')
 
-    // 会话内搜索：高亮命中并给出匹配轮数。
+    // 会话内搜索按出现位置计数，高亮实际回答正文。
     await page.getByTestId('conversation-search-input').fill('归档回答')
-    await expect(page.getByTestId('conversation-search-count')).toContainText('1 轮匹配')
-    await expect.poll(() => page.locator('.conversation-list mark').count()).toBeGreaterThan(0)
+    await expect(page.getByTestId('conversation-search-count')).toHaveText('1/1')
+    await expect.poll(() => currentConversationHit(page, '.conversation-list')).toBe('归档回答')
     await page.getByTestId('conversation-search-input').fill('')
-    await expect(page.locator('.conversation-list mark')).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => CSS.highlights.has('conversation-current') || CSS.highlights.has('conversation-matches'))).toBe(false)
   } finally {
     await cleanupE2eWorkspace(application, workspace.root)
   }

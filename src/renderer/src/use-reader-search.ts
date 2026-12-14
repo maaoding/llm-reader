@@ -13,6 +13,7 @@ interface ReaderSearchOptions {
   adapterRef: RefObject<ReaderAdapter | null>
   activeBookRef: RefObject<BookRecord | null>
   visible: boolean
+  onDismissResult?: () => void
   settingsVersion?: number
   documentJobId?: string
   indexStatus?: SemanticIndexState['status']
@@ -35,7 +36,7 @@ async function fullTextSearch(
 }
 
 export function useReaderSearch({
-  adapterRef, activeBookRef, visible, settingsVersion = 0, documentJobId, indexStatus
+  adapterRef, activeBookRef, visible, onDismissResult, settingsVersion = 0, documentJobId, indexStatus
 }: ReaderSearchOptions) {
   const [searchQuery, updateQuery] = useState('')
   const [searchMode, updateMode] = useState<ReaderSearchMode>('text')
@@ -48,13 +49,48 @@ export function useReaderSearch({
   const [searchNotice, setSearchNotice] = useState<'canceled' | 'changed' | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const activeSearch = useRef<AbortController | null>(null)
+  const resultSet = useRef<{ results: readonly ReaderSearchResult[]; adapter: ReaderAdapter; bookId: string } | null>(null)
+  const navigation = useRef<symbol | null>(null)
+  const [activeIndex, setActiveIndex] = useState<number | null>(null)
+  const [navigating, setNavigating] = useState(false)
   const revision = useRef({ settingsVersion, documentJobId, indexStatus })
   const wasVisible = useRef(visible)
+
+  const dismissResult = useCallback(() => {
+    if (navigation.current) onDismissResult?.()
+    navigation.current = null
+    setActiveIndex(null)
+    setNavigating(false)
+  }, [onDismissResult])
+
+  // Closing the drawer keeps the completed result set. Stepping never starts
+  // another text search or sends a second query to the embedding provider.
+  const navigateResult = async (index: number, jump: (
+    result: ReaderSearchResult, isCurrent: () => boolean
+  ) => Promise<boolean>): Promise<boolean> => {
+    const source = resultSet.current
+    const result = searchResults[index]
+    if (!source || source.results !== searchResults || !result || navigating) return false
+    const token = Symbol()
+    const isCurrent = () => navigation.current === token && resultSet.current === source &&
+      adapterRef.current === source.adapter && activeBookRef.current?.id === source.bookId
+    navigation.current = token
+    setNavigating(true)
+    try {
+      if (!isCurrent() || !await jump(result, isCurrent) || !isCurrent()) return false
+      setActiveIndex(index)
+      return true
+    } finally {
+      if (navigation.current === token) setNavigating(false)
+    }
+  }
 
   const invalidateSearch = useCallback((): void => {
     activeSearch.current?.abort()
     activeSearch.current = null
-  }, [])
+    resultSet.current = null
+    dismissResult()
+  }, [dismissResult])
   const resetSearch = useCallback((keepQuery = false): void => {
     invalidateSearch()
     if (!keepQuery) updateQuery('')
@@ -102,6 +138,11 @@ export function useReaderSearch({
     activeSearch.current = controller
     const { signal } = controller
     const isCurrent = (): boolean => !signal.aborted && adapterRef.current === adapter && activeBookRef.current?.id === bookId
+    const publish = (results: readonly ReaderSearchResult[]) => {
+      resultSet.current = { results, bookId, adapter }
+      setSearchResults(results)
+      setSearchState('ready')
+    }
     setSearchState('searching')
     setResultMode(searchMode)
     try {
@@ -116,11 +157,10 @@ export function useReaderSearch({
           return
         }
         if (response.status === 'ready') {
-          setSearchResults(response.results.map((result): ReaderSearchResult => {
+          publish(response.results.map((result): ReaderSearchResult => {
             const page = adapter.format === 'pdf' ? passagePage(result.anchor) ?? result.page : undefined
             return { ...result, ...(page ? { chapterTitleCopy: { key: 'knowledge.pdfPage', page } } : {}) }
           }))
-          setSearchState('ready')
           return
         }
         setFallbackReason(response.reason)
@@ -128,9 +168,8 @@ export function useReaderSearch({
       }
       const results = await fullTextSearch(adapter, bookId, query, signal, isCurrent)
       if (!isCurrent()) return
-      setSearchResults(results)
+      publish(results)
       setExecutedSearchQuery(query)
-      setSearchState('ready')
     } catch (error) {
       if (!isCurrent()) return
       setSearchResults([])
@@ -166,6 +205,7 @@ export function useReaderSearch({
   }, [runSearch, searchQuery])
 
   return {
+    activeIndex, navigating, navigateResult, dismissResult,
     searchQuery, setSearchQuery, searchMode, setSearchMode, resultMode, fallbackReason, searchNotice,
     executedSearchQuery, searchResults, searchState, searchError, searchInputRef, runSearch, submitSearch, resetSearch, invalidateSearch, cancelSearch
   }

@@ -153,19 +153,49 @@ export function historyFromTurns(turns: ConversationTurn[]): ArchivedChatMessage
     ])
 }
 
-// 只限制已结束的轮次数量。回答保留全文，超限由主进程明确拒绝。
-function persistableTurns(turns: ConversationTurn[]): BookSessionTurn[] {
-  return turns
-    .filter((turn) => turn.status === 'completed' || turn.status === 'error')
-    .slice(-MAX_SESSION_TURNS)
-    .map((turn) => ({
+type FinishedTurn = ConversationTurn & { status: 'completed' | 'error' }
+export type SessionSnapshot = Omit<SaveBookSessionInput, 'turns'> & { turns: FinishedTurn[] }
+
+// Turns are replaced on edit. Retain only the finished turns that can be saved,
+// without copying their answers or holding on to a streaming turn.
+export function sessionSnapshot(tab: ConversationTab): SessionSnapshot {
+  const turns: FinishedTurn[] = []
+  for (let index = tab.turns.length - 1; index >= 0 && turns.length < MAX_SESSION_TURNS; index--) {
+    const turn = tab.turns[index]
+    if (turn.status === 'completed' || turn.status === 'error') turns.push(turn as FinishedTurn)
+  }
+  // Keep scope and selection consistent even while the user is changing scope.
+  const selection = tab.scope === 'selection' ? tab.selection : null
+  return {
+    bookId: tab.bookId,
+    conversationId: tab.conversationId,
+    scope: selection ? 'selection' : 'book',
+    selection,
+    draft: tab.draft,
+    turns: turns.reverse(),
+    webSearch: tab.webSearch,
+    ...(tab.persona ? { persona: tab.persona } : {})
+  }
+}
+
+export function sameSession(a: SessionSnapshot, b: SessionSnapshot): boolean {
+  return a.bookId === b.bookId && a.conversationId === b.conversationId && a.scope === b.scope &&
+    a.selection === b.selection && a.persona === b.persona && a.draft === b.draft && a.webSearch === b.webSearch &&
+    a.turns.length === b.turns.length && a.turns.every((turn, index) => turn === b.turns[index])
+}
+
+// Only project the IPC fields at write time. Answers stay complete.
+export function sessionPayload(snapshot: SessionSnapshot): SaveBookSessionInput {
+  return {
+    ...snapshot,
+    turns: snapshot.turns.map((turn): BookSessionTurn => ({
       id: turn.id,
       action: turn.action,
       actionLabel: turn.actionLabel,
       question: turn.question,
       answer: turn.answer,
       model: turn.model,
-      status: turn.status as 'completed' | 'error',
+      status: turn.status,
       ...(turn.saved ? { saved: true } : {}),
       ...(turn.error ? { error: limitText(turn.error, 2_000) } : {}),
       ...(turn.usage ? { usage: turn.usage } : {}),
@@ -174,21 +204,6 @@ function persistableTurns(turns: ConversationTurn[]): BookSessionTurn[] {
       context: turn.context ?? null,
       ...(turn.persona ? { persona: turn.persona } : {})
     }))
-}
-
-// 会话落库载荷：scope 与 selection 必须自洽（整本书不带选区、选中内容必须有选区），
-// 否则主进程校验会整条拒收，草稿就再也存不进去。
-export function sessionPayload(tab: ConversationTab): SaveBookSessionInput {
-  const selection = tab.scope === 'selection' ? tab.selection : null
-  return {
-    bookId: tab.bookId,
-    conversationId: tab.conversationId,
-    scope: selection ? 'selection' : 'book',
-    selection,
-    draft: tab.draft,
-    turns: persistableTurns(tab.turns),
-    webSearch: tab.webSearch,
-    ...(tab.persona ? { persona: tab.persona } : {})
   }
 }
 

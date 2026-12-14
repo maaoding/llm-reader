@@ -14,7 +14,7 @@ const TITLES = ['正在生成的书', '另一本书', '排队的书']
 
 const STREAM_CHUNKS = [
   '### 解释\n\n第一段：这段**关键**内容涉及 `术语`。\n\n',
-  '第二段：切换标签后仍在后台生成。\n\n',
+  '第二段：切换标签后仍在后台生成。\n\n' + '理解概念时，可以先梳理作者给出的定义，再回到书中的例子，检查适用条件和边界。\n\n'.repeat(14),
   '第三段：回到本书时答案应当完整。 [P1]'
 ]
 
@@ -313,8 +313,17 @@ test('keeps the same stream and citation when the reading assistant is detached,
     const opening = application.waitForEvent('window')
     await page.getByTestId('reader-fullscreen').click()
     let popup = await opening
-    await expect(popup.getByTestId('answer-current')).toContainText('第一段')
+    await expect(popup.getByTestId('answer-current')).toContainText('第二段')
     await expect(popup.getByTestId('cancel-request')).toBeVisible()
+    const answers = popup.locator('.assistant-scroll')
+    await answers.evaluate((node) => { node.scrollTop = 0 })
+    const jump = popup.getByTestId('jump-to-latest')
+    await expect(jump).toHaveText('有新内容')
+    await expect(jump).toBeInViewport({ ratio: 1 })
+    await popup.screenshot({ path: test.info().outputPath('floating-assistant.png'), animations: 'disabled', scale: 'css' })
+    await jump.click()
+    await expect.poll(() => answers.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+    await expect(jump).toBeHidden()
     const closed = popup.waitForEvent('close')
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.getParentWindow())!.close())
     await closed

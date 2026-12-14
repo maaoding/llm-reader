@@ -3,9 +3,11 @@ import type { HighlightRecord } from '@shared/contracts'
 import { copy, getCopyLocale } from '@shared/copy'
 import { EmptyState } from './EmptyState'
 import { Select } from './Select'
-import { useHighlightOrganizer } from './use-highlight-organizer'
+import { useHighlightOrganizer, type HighlightFilter } from './use-highlight-organizer'
 
 interface HighlightsPanelProps {
+  filter?: HighlightFilter
+  onFilterChange: (filter: HighlightFilter) => void
   bookId?: string
   records: readonly HighlightRecord[]
   loading: boolean
@@ -27,9 +29,9 @@ function formatDate(iso: string): string {
 }
 
 export function HighlightsPanel({
-  bookId, records, loading, error, pendingDeleteId, onRetry, onNavigate, onEdit, onDelete, onConfirmDelete
+  bookId, records, filter, onFilterChange, loading, error, pendingDeleteId, onRetry, onNavigate, onEdit, onDelete, onConfirmDelete
 }: HighlightsPanelProps) {
-  const organizer = useHighlightOrganizer(bookId, records)
+  const organizer = useHighlightOrganizer(bookId, records, filter, onFilterChange, !loading && !error)
   const { query, activeTag, tags, visible, filtering, selection, selectedCount, feedback, exporting } = organizer
   const allSelected = visible.length > 0 && selectedCount === visible.length
   const controlsDisabled = loading || Boolean(error) || exporting

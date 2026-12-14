@@ -1,12 +1,16 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { HIGHLIGHT_EXPORT_MAX_COUNT, type HighlightRecord } from '@shared/contracts'
 import { copy } from '@shared/copy'
 import { highlightTagKey } from '@shared/highlight-tags'
 import { readableError } from './readable-error'
 
-export function useHighlightOrganizer(bookId: string | undefined, records: readonly HighlightRecord[]) {
-  const [query, setQuery] = useState('')
-  const [tagKey, setTagKey] = useState('')
+export interface HighlightFilter { bookId: string | undefined; query: string; tagKey: string }
+
+export function useHighlightOrganizer(
+  bookId: string | undefined, records: readonly HighlightRecord[],
+  filter: HighlightFilter | undefined, onFilterChange: (filter: HighlightFilter) => void, ready: boolean
+) {
+  const { query = '', tagKey = '' } = filter ?? {}
   const [selection, setSelection] = useState<Set<string> | null>(null)
   const [previousRecords, setPreviousRecords] = useState(records)
   const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null)
@@ -24,6 +28,9 @@ export function useHighlightOrganizer(bookId: string | undefined, records: reado
     return options
   }, [records])
   const activeTag = tags.has(tagKey) ? tagKey : ''
+  useEffect(() => {
+    if (ready && tagKey !== activeTag) onFilterChange({ bookId, query, tagKey: activeTag })
+  }, [ready, tagKey, activeTag, bookId, query, onFilterChange])
   const needle = highlightTagKey(query)
   const visible = useMemo(() => {
     if (!needle && !activeTag) return records
@@ -39,7 +46,6 @@ export function useHighlightOrganizer(bookId: string | undefined, records: reado
   if (previousRecords !== records) {
     setPreviousRecords(records)
     if (tagKey !== activeTag) {
-      setTagKey(activeTag)
       if (selection) setSelection(new Set())
       setFeedback(null)
     } else if (selection && selectedIds.length !== selection.size) {
@@ -52,8 +58,8 @@ export function useHighlightOrganizer(bookId: string | undefined, records: reado
     setSelection((current) => current === null ? null : new Set())
     setFeedback(null)
   }
-  const changeQuery = (value: string): void => { setQuery(value); clearSelection() }
-  const changeTag = (value: string): void => { setTagKey(value); clearSelection() }
+  const changeQuery = (value: string): void => { onFilterChange({ bookId, query: value, tagKey: activeTag }); clearSelection() }
+  const changeTag = (value: string): void => { onFilterChange({ bookId, query, tagKey: value }); clearSelection() }
   const toggleMode = (): void => {
     setSelection((current) => current === null ? new Set() : null)
     setFeedback(null)

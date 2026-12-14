@@ -1,10 +1,10 @@
 import { Fragment } from 'react'
-import { LoaderCircle, Search, SearchX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, LoaderCircle, Search, SearchX, X } from 'lucide-react'
 import type { SemanticSearchFallbackReason } from '@shared/contracts'
 import { copy, type CopyKey, type UiLanguage } from '@shared/copy'
 import { READER_SEARCH_QUERY_MAX_LENGTH, READER_SEARCH_RESULT_LIMIT, splitSearchExcerpt } from '@shared/reader-search'
 import { EmptyState } from './EmptyState'
-import { readerTitle, type ReaderSearchResult } from './readers/types'
+import { readerTitle } from './readers/types'
 import type { ReaderSearchController } from './use-reader-search'
 
 const fallbackCopy = {
@@ -17,11 +17,30 @@ const fallbackCopy = {
   'service-error': 'reader.semanticUnavailable'
 } as const satisfies Record<SemanticSearchFallbackReason, CopyKey>
 
-export function ReaderSearchPanel({ search, onNavigate, uiLanguage }: {
+interface ResultNavigationProps {
   search: ReaderSearchController
-  onNavigate: (result: ReaderSearchResult) => void
-  uiLanguage: UiLanguage
-}) {
+  onNavigate: (index: number) => void
+}
+
+export function ReaderSearchNavigation({ search, onNavigate }: ResultNavigationProps) {
+  const { activeIndex, navigating, searchResults, dismissResult } = search
+  if (activeIndex === null || !searchResults[activeIndex]) return null
+  const count = searchResults.length
+  return <nav className="reader-search-navigation" data-testid="reader-search-navigation" aria-label={copy('reader.searchTitle')}>
+    <button type="button" aria-label={copy('reader.searchPrevious')} title={copy('reader.searchPrevious')}
+      disabled={activeIndex === 0 || navigating} onClick={() => onNavigate(activeIndex - 1)}><ChevronLeft size={16} /></button>
+    <span role="status" aria-live="polite" aria-atomic="true">
+      <span aria-hidden="true">{activeIndex + 1} / {count}</span>
+      <span className="visually-hidden">{copy('reader.searchPosition', { index: activeIndex + 1, count })}</span>
+    </span>
+    <button type="button" aria-label={copy('reader.searchNext')} title={copy('reader.searchNext')}
+      disabled={activeIndex === count - 1 || navigating} onClick={() => onNavigate(activeIndex + 1)}><ChevronRight size={16} /></button>
+    <button type="button" aria-label={copy('reader.searchDismiss')} title={copy('reader.searchDismiss')}
+      onClick={dismissResult}><X size={14} /></button>
+  </nav>
+}
+
+export function ReaderSearchPanel({ search, onNavigate, uiLanguage }: ResultNavigationProps & { uiLanguage: UiLanguage }) {
   const {
     searchQuery, searchInputRef, searchMode, resultMode, fallbackReason, searchNotice, searchState, searchError,
     searchResults, executedSearchQuery, setSearchMode, setSearchQuery, submitSearch, cancelSearch
@@ -74,7 +93,8 @@ export function ReaderSearchPanel({ search, onNavigate, uiLanguage }: {
         const label = resultMode === 'semantic' && result.chapterTitle && result.chapterTitle !== location
           ? `${location} · ${result.chapterTitle}` : location || copy('common.currentChapter')
         return <button className="reader-search-result" data-testid="reader-search-result" type="button"
-          key={`${result.anchor}-${index}`} onClick={() => onNavigate(result)}>
+          aria-current={index === search.activeIndex ? 'true' : undefined} aria-disabled={search.navigating || undefined}
+          key={`${result.anchor}-${index}`} onClick={() => onNavigate(index)}>
           <span title={label}>{label}</span>
           <p title={resultMode === 'semantic' ? result.excerpt : undefined}>
             {splitSearchExcerpt(result.excerpt, executedSearchQuery).map((segment, segmentIndex) => (

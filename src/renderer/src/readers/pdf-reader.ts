@@ -477,8 +477,8 @@ export class PdfReaderAdapter implements ReaderAdapter {
     return results
   }
 
-  async goTo(anchor: string): Promise<void> {
-    await this.goToWithReason(anchor, 'navigation')
+  async goTo(anchor: string, isCurrent?: () => boolean): Promise<void> {
+    await this.goToWithReason(anchor, 'navigation', isCurrent)
   }
 
   getSelection(): ReaderSource | null {
@@ -523,21 +523,24 @@ export class PdfReaderAdapter implements ReaderAdapter {
     return true
   }
 
-  async highlight(anchor: string): Promise<void> {
+  async highlight(anchor: string, isCurrent?: () => boolean): Promise<void> {
     const position = parsePdfPositionAnchor(anchor, this.pages.length) ?? parseOcrTextAnchor(anchor, this.pages.length)
     if (position) {
       await this.renderPage(position.pageNumber)
+      if (isCurrent && !isCurrent()) return
       this.clearTemporaryHighlight()
       return
     }
     const regions = this.regionsForAnchor(anchor)
     if (regions) {
       await this.renderPage(regions[0].pageNumber)
+      if (isCurrent && !isCurrent()) return
       this.clearTemporaryHighlight()
       this.temporaryRegionElements = regions.flatMap((region) => this.createRegionOverlay(region, 'is-temporary') ?? [])
       return
     }
     const range = await this.rangeForAnchor(anchor)
+    if (isCurrent && !isCurrent()) return
     if (!range) throw new Error(copy('reader.pdfInvalidAnchor'))
     this.clearTemporaryHighlight()
     const registry = this.highlightRegistry()
@@ -1581,7 +1584,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     }
   }
 
-  private async goToWithReason(anchor: string, reason: ReaderRelocationReason): Promise<void> {
+  private async goToWithReason(anchor: string, reason: ReaderRelocationReason, isCurrent?: () => boolean): Promise<void> {
     const textAnchor = parsePdfTextAnchor(anchor, this.pages.length)
     const ocrRegion = parseOcrRegionAnchor(anchor, this.pages.length)?.[0]
     const regionAnchor = ocrRegion ?? parsePdfRegionAnchor(anchor, this.pages.length)
@@ -1590,6 +1593,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     const pageNumber = textAnchor?.pageNumber ?? regionAnchor?.pageNumber ?? positionAnchor?.pageNumber ?? ocrAnchor?.pageNumber
     if (!pageNumber) throw new Error(copy('reader.pdfInvalidAnchor'))
     await this.renderPage(pageNumber)
+    if (isCurrent && !isCurrent()) return
     const page = this.pages[pageNumber - 1]
     const pageLength = page.textModel?.rawLength ?? 0
     const fraction = positionAnchor?.fraction ??

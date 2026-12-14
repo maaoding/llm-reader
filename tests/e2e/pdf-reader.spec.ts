@@ -252,9 +252,23 @@ test('reads, searches, disables native selection, zooms and follows only interna
       (CSS as typeof CSS & { highlights?: Map<string, unknown> }).highlights?.has('llm-reader-pdf-temporary') ?? false
     ))).toBe(true)
 
+    const navigation = page.getByTestId('reader-search-navigation')
+    await expect(navigation).toContainText('13 / 13')
+    await navigation.getByRole('button', { name: '上一处' }).click()
+    await expect(navigation).toContainText('12 / 13')
+    await navigation.getByRole('button', { name: '下一处' }).click()
+    await expect(navigation).toContainText('13 / 13')
+    for (const tool of ['pdf-region-select', 'pdf-image-region-select']) {
+      const select = page.getByTestId(tool)
+      await select.click()
+      await expect(navigation).toBeHidden()
+      await select.click()
+      await expect(navigation).toBeVisible()
+    }
     await page.getByTestId('reader-contents-button').click()
     await showContents(page)
     await page.getByTestId('toc-item').first().click()
+    await expect(navigation).toBeHidden()
     await expect(page.locator('.reader-column')).toHaveAttribute('data-current-chapter-title', '第一章')
     const internalLink = page.locator('.pdf-internal-link').first()
     await expect(internalLink).toHaveAttribute('data-target-page', '3')

@@ -128,12 +128,12 @@ export interface ReaderAdapter {
   open(bytes: Uint8Array, lastLocator?: string | null): Promise<ReaderDocumentInfo>
   destroy(): void
   search(query: string, signal?: AbortSignal): Promise<ReadonlyArray<ReaderSearchResult>>
-  goTo(anchor: string): Promise<void>
+  goTo(anchor: string, isCurrent?: () => boolean): Promise<void>
   getSelection(): ReaderSource | null
   captureImageRegion?(source: PdfImageRegionSource, signal?: AbortSignal): Promise<string>
   clearSelection(): void
   selectAnchor(anchor: string): Promise<boolean>
-  highlight(anchor: string): Promise<void>
+  highlight(anchor: string, isCurrent?: () => boolean): Promise<void>
   clearHighlight(): void
   setHighlights(highlights: ReadonlyArray<ReaderHighlightAnchor>): Promise<void>
   setPreferences(preferences: ReadingPreferences): Promise<void>

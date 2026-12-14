@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { MAX_SESSION_TABS, type BookRecord, type PersonaSelection, type PersonaSettings, type ReaderApi, type SaveBookSessionInput, type SessionTabsState } from '@shared/contracts'
+import { MAX_SESSION_TABS, type BookRecord, type PersonaSelection, type PersonaSettings, type ReaderApi, type SessionTabsState } from '@shared/contracts'
 import { defaultPersona } from './assistant-personas'
-import { createArchiveTab, createLiveTab, historyFromTurns, savedSessionFields, sessionPayload, streamingRequestId, type ConversationTab, type ConversationTurn } from './conversation-session'
+import { createArchiveTab, createLiveTab, historyFromTurns, sameSession, savedSessionFields, sessionPayload, sessionSnapshot, streamingRequestId, type ConversationTab, type ConversationTurn, type SessionSnapshot } from './conversation-session'
 import { PendingSaves } from './pending-saves'
+import { sameSessionTabs, SessionAutosave } from './session-autosave'
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -158,13 +159,15 @@ export function useConversationSessions({
 
   // Only acknowledged snapshots are saved. Failed payloads remain available for retry.
   const [, setSaveRevision] = useState(0)
-  const [sessionSaves] = useState(() => new PendingSaves<SaveBookSessionInput>(
-    (_key, payload) => window.readerApi.saveBookSession(payload),
-    () => setSaveRevision((version) => version + 1)
+  const [sessionSaves] = useState(() => new PendingSaves<SessionSnapshot>(
+    (_key, snapshot) => window.readerApi.saveBookSession(sessionPayload(snapshot)),
+    () => setSaveRevision((version) => version + 1),
+    sameSession
   ))
   const [tabSaves] = useState(() => new PendingSaves<SessionTabsState>(
     (_key, payload) => window.readerApi.saveSessionTabs(payload),
-    () => setSaveRevision((version) => version + 1)
+    () => setSaveRevision((version) => version + 1),
+    sameSessionTabs
   ))
   const [archiveSaves] = useState(() => new PendingSaves<Parameters<ReaderApi['updateInsightHistory']>[0]>(
     (_key, payload) => window.readerApi.updateInsightHistory(payload),
@@ -185,7 +188,7 @@ export function useConversationSessions({
     }
     const current = conversationTabsRef.current.find((candidate) => candidate.id === tab.id)
     if (!current || current.conversationId !== tab.conversationId) return
-    await sessionSaves.save(tab.bookId, sessionPayload(current))
+    await sessionSaves.save(tab.bookId, sessionSnapshot(current))
   }, [deletingBooksRef, sessionSaves])
 
   const restoreRecentSession = async (
@@ -225,16 +228,40 @@ export function useConversationSessions({
     await tabSaves.save('tabs', sessionTabsState())
   }, [deletingBooksRef, deletingInsightsRef, sessionTabsState, tabSaves])
 
+  // Streaming changes one tab at a time. Only restart a book's deadline when
+  // its saved fields change, and read the committed state again at that deadline.
+  const liveAutosaves = useRef(new Map<string, { tab: ConversationTab; autosave: SessionAutosave<SessionSnapshot> }>())
+  const [tabsAutosave] = useState(() => new SessionAutosave(sameSessionTabs))
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (closingRef.current) return
-      for (const tab of conversationTabsRef.current) {
-        if (sessionTransitionsRef.current.has(tab.id)) continue
-        void persistLiveSession(tab).catch(() => undefined)
-      }
-    }, 500)
-    return () => window.clearTimeout(timer)
-  }, [changingSessions, closingRef, conversationTabs, persistLiveSession])
+    const tracked = liveAutosaves.current
+    return () => {
+      for (const { autosave } of tracked.values()) autosave.cancel()
+      tracked.clear()
+      tabsAutosave.cancel()
+    }
+  }, [tabsAutosave])
+  useEffect(() => {
+    const tracked = liveAutosaves.current
+    const active = new Set<string>()
+    for (const tab of conversationTabs) {
+      if (tab.kind !== 'live' || !loadedSessions.has(tab.bookId) || sessionTransitionsRef.current.has(tab.id)) continue
+      active.add(tab.id)
+      const previous = tracked.get(tab.id)
+      if (previous?.tab === tab) continue
+      const autosave = previous?.autosave ?? new SessionAutosave(sameSession)
+      tracked.set(tab.id, { tab, autosave })
+      autosave.observe(sessionSnapshot(tab), () => {
+        if (!closingRef.current && !sessionTransitionsRef.current.has(tab.id)) {
+          void persistLiveSession(tab).catch(() => undefined)
+        }
+      })
+    }
+    for (const [id, { autosave }] of tracked) {
+      if (active.has(id)) continue
+      autosave.cancel()
+      tracked.delete(id)
+    }
+  }, [changingSessions, closingRef, conversationTabs, loadedSessions, persistLiveSession])
 
   const persistArchiveHistory = useCallback(async (bookId: string, insightId: string, sessionTurns: ConversationTurn[], persona: PersonaSelection | null, webSearch?: 'off' | 'auto'): Promise<void> => {
     if (deletingBooksRef.current.has(bookId) || deletingInsightsRef.current.has(insightId)) return
@@ -347,14 +374,16 @@ export function useConversationSessions({
 
   // 去抖保存标签列表；只有读取并应用成功后才写，失败及关闭过程中均保留原有记录。
   useEffect(() => {
-    if (!workspaceReady || sessionTabsRestoreState !== 'ready' || !restoredSessionTabsRef.current || closingRef.current) return undefined
-    const timer = window.setTimeout(() => {
+    if (!workspaceReady || sessionTabsRestoreState !== 'ready' || !restoredSessionTabsRef.current || closingRef.current) {
+      tabsAutosave.cancel()
+      return
+    }
+    tabsAutosave.observe(sessionTabsState(), () => {
       if (!closingRef.current && restoredSessionTabsRef.current) {
         void persistSessionTabs().catch(() => undefined)
       }
-    }, 500)
-    return () => window.clearTimeout(timer)
-  }, [activeTabId, persistSessionTabs, sessionTabsRestoreState, visibleSessionTabs, workspaceReady, closingRef])
+    })
+  }, [activeTabId, persistSessionTabs, sessionTabsRestoreState, sessionTabsState, tabsAutosave, visibleSessionTabs, workspaceReady, closingRef])
   const retryTabRestoration = useCallback(() => setSessionTabsRestoreAttempt((attempt) => attempt + 1), [])
   const retrySessionRestoration = (bookId: string): void => setFailedSessionLoads((current) => current.filter((id) => id !== bookId))
   const markArchiveOpened = useCallback((insightId: string) => { closedSessionTabsDuringRestoreRef.current.delete(`archive-${insightId}`) }, [])

@@ -465,6 +465,8 @@
 | assistant.sourceTitle | Selected passage |
 | assistant.sourceSummary | {chapter} · {count} nearby passages referenced |
 | assistant.backToSource | Back to passage |
+| assistant.jumpToLatest | Jump to latest |
+| assistant.newContent | New content |
 | assistant.thinking | Thinking with the passage |
 | assistant.generatingAria | Generating |
 | assistant.modelUnavailable | Unknown model |
@@ -480,7 +482,9 @@
 | assistant.regenerate | Regenerate |
 | assistant.editQuestion | Edit question |
 | assistant.searchConversation | Search this session |
-| assistant.searchTurns | {count} matching turns |
+| assistant.conversationOutline | Conversation outline |
+| assistant.searchNone | No matches |
+| assistant.searchClose | Close search |
 | assistant.insightLabel | Saved answers |
 | assistant.insightFollowupLabel | Follow-up |
 | assistant.stop | Stop generating |
@@ -850,6 +854,10 @@
 | reader.returnToReading | Back to reading position |
 | reader.searchOpen | Search this book |
 | reader.searchTitle | Search this book |
+| reader.searchPrevious | Previous result |
+| reader.searchNext | Next result |
+| reader.searchPosition | Result {index} of {count} |
+| reader.searchDismiss | Close search navigation |
 | reader.searchInputAria | Enter a search term |
 | reader.searchPlaceholder | Search this book… |
 | reader.searchSubmit | Search |

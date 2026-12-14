@@ -27,6 +27,56 @@ function setup(format: 'txt' | 'pdf' = 'txt') {
   return { ...view, search, searchBookDocument, searchBookSemantically, cancelSemanticSearch, cancelLocalSearch, adapterRef, activeBookRef }
 }
 
+it('steps through the original result order, keeping the last successful position on failure', async () => {
+  const view = setup()
+  const hits = [hit('first'), { ...hit('second'), anchor: hit('first').anchor }]
+  view.search.mockResolvedValue(hits)
+  view.rerender({ settingsVersion: 0, visible: true })
+  await act(async () => view.result.current.runSearch('query'))
+  const jump = vi.fn(async () => true)
+  await act(async () => { expect(await view.result.current.navigateResult(1, jump)).toBe(true) })
+  view.rerender({ settingsVersion: 0, visible: false })
+  expect(jump).toHaveBeenCalledWith(hits[1], expect.any(Function))
+  expect(view.result.current.activeIndex).toBe(1)
+  await act(async () => {
+    expect(await view.result.current.navigateResult(2, jump)).toBe(false)
+    expect(await view.result.current.navigateResult(0, async () => false)).toBe(false)
+  })
+  expect(view.result.current.activeIndex).toBe(1)
+  await act(async () => { expect(await view.result.current.navigateResult(0, jump)).toBe(true) })
+  expect(view.result.current.activeIndex).toBe(0)
+  act(() => view.result.current.dismissResult())
+  expect(view.result.current).toMatchObject({ activeIndex: null, searchResults: hits, executedSearchQuery: 'query' })
+  expect(view.search).toHaveBeenCalledTimes(1)
+  expect(jump).toHaveBeenCalledTimes(2)
+})
+
+it.each(['edit', 'dismiss', 'book', 'adapter'])('ignores a late navigation after %s', async (action) => {
+  const view = setup()
+  view.search.mockResolvedValue([hit('first')])
+  await act(async () => view.result.current.runSearch('query'))
+  const pending = deferred<boolean>()
+  let task!: Promise<boolean>
+  let isCurrent!: () => boolean
+  act(() => {
+    task = view.result.current.navigateResult(0, (_, current) => {
+      isCurrent = current
+      return pending.promise
+    })
+  })
+  expect(view.result.current.navigating).toBe(true)
+  expect(isCurrent()).toBe(true)
+  act(() => {
+    if (action === 'edit') view.result.current.setSearchQuery('another')
+    if (action === 'dismiss') view.result.current.dismissResult()
+    if (action === 'book') view.activeBookRef.current = { id: 'other' } as BookRecord
+    if (action === 'adapter') view.adapterRef.current = { ...view.adapterRef.current }
+  })
+  expect(isCurrent()).toBe(false)
+  await act(async () => { pending.resolve(true); expect(await task).toBe(false) })
+  expect(view.result.current).toMatchObject({ activeIndex: null, navigating: false })
+})
+
 it('keeps the newest query when an earlier search finishes later', async () => {
   const view = setup()
   const old = deferred<ReadonlyArray<ReaderSearchResult>>()
@@ -123,6 +173,21 @@ it('keeps validation errors when a previous search rejects and accepts Unicode w
   await act(async () => view.result.current.runSearch('😀'.repeat(100)))
   expect(view.search).toHaveBeenCalledTimes(2)
   expect(view.result.current.searchState).toBe('ready')
+})
+
+it('navigates semantic hits in service rank order without sending the query again', async () => {
+  const view = setup()
+  const ranked = [hit('9'), hit('2')]
+  view.searchBookSemantically.mockResolvedValueOnce({ status: 'ready', results: ranked })
+  act(() => view.result.current.setSearchMode('semantic'))
+  await act(async () => view.result.current.runSearch('同义问题'))
+  const jump = vi.fn(async () => true)
+  for (const index of [0, 1, 0]) {
+    await act(async () => { expect(await view.result.current.navigateResult(index, jump)).toBe(true) })
+    expect(jump).toHaveBeenLastCalledWith(ranked[index], expect.any(Function))
+  }
+  expect(view.searchBookSemantically).toHaveBeenCalledTimes(1)
+  expect(view.search).not.toHaveBeenCalled()
 })
 
 it('sends semantic queries on submission and preserves the fallback reason with an empty full-text result', async () => {

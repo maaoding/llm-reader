@@ -6,6 +6,7 @@ import { providerIsConfigured } from '@shared/request-settings'
 import { AnswerText } from './AnswerText'
 import { AnswerMetadata } from './AnswerMetadata'
 import { AssistantComposer } from './AssistantComposer'
+import { AnswerScroll } from './AnswerScroll'
 import { PersonaSessionControl } from './AssistantPersonaSettings'
 import { BookCover } from './BookCover'
 import type { BookCoverCache } from './book-cover-cache'
@@ -17,6 +18,7 @@ import { WebSources } from './WebSources'
 import { defaultPersona } from './assistant-personas'
 import { workbenchBusy, type useWorkbenches } from './use-workbenches'
 import { readableError } from './readable-error'
+import { useInitialLocation, type AnswerReturn } from './use-answer-return'
 
 type Controller = ReturnType<typeof useWorkbenches>
 
@@ -28,6 +30,7 @@ export function ArchiveViewSwitch({ value, onChange }: { value: 'archived' | 'wo
 }
 
 interface WorkbenchProps {
+  answerReturn?: AnswerReturn
   controller: Controller
   books: BookRecord[]
   coverCache: BookCoverCache
@@ -42,7 +45,8 @@ interface WorkbenchProps {
   onArchiveViewChange: (view: 'archived' | 'workbenches') => void
 }
 
-const WorkbenchAnswer = memo(function WorkbenchAnswer({ turn, model, bookTitles, availableBookIds, onNavigate, uiLanguage }: {
+const WorkbenchAnswer = memo(function WorkbenchAnswer({ turn, model, bookTitles, availableBookIds, onNavigate, uiLanguage, sourceOpen }: {
+  sourceOpen: boolean
   turn: WorkbenchTurn
   model: string
   bookTitles: ReadonlyMap<string, string>
@@ -60,7 +64,7 @@ const WorkbenchAnswer = memo(function WorkbenchAnswer({ turn, model, bookTitles,
   return <>
     <div className="answer-label"><span><Sparkles size={13} /></span><strong className="answer-model" title={turn.model || model}>{turn.model || model || copy('assistant.modelUnavailable')}</strong></div>
     <small className="workbench-turn-books">{copy('workbench.sources')}: {(turn.context?.books?.map((book) => book.title) ?? turn.bookIds.map((id) => bookTitles.get(id) ?? copy('workbench.deletedBook'))).join(' · ')}</small>
-    {context && context.passages.length > 0 && <DeferredDetails className="answer-sources" summary={copy('analysis.sourceCount', { count: context.passages.length })}>{() =>
+    {context && context.passages.length > 0 && <DeferredDetails initiallyOpen={sourceOpen} className="answer-sources" summary={copy('analysis.sourceCount', { count: context.passages.length })}>{() =>
       <EvidenceSources passages={context.passages} context={context} availableBookIds={availableBookIds} onNavigate={navigateSource} uiLanguage={uiLanguage} />
     }</DeferredDetails>}
     {turn.context?.webSearch && <WebSources context={turn.context} availableBookIds={availableBookIds} uiLanguage={uiLanguage} />}
@@ -71,7 +75,10 @@ const WorkbenchAnswer = memo(function WorkbenchAnswer({ turn, model, bookTitles,
   </>
 })
 
-function WorkbenchConversation({ record, controller, books, coverCache, states, provider, personas, webSearchEnabled, onPrepare, onNavigate, onConfigure, onSavePersonaAs, onArchiveViewChange }: WorkbenchProps & { record: WorkbenchRecord }) {
+function WorkbenchConversation({ record, controller, books, coverCache, states, provider, personas, webSearchEnabled, onPrepare, onNavigate, onConfigure, onSavePersonaAs, onArchiveViewChange, answerReturn }: WorkbenchProps & { record: WorkbenchRecord }) {
+  const [target, setTarget] = useState<HTMLDivElement | null>(null)
+  const search = { session: record.id, target, history: answerReturn }
+  const initial = useInitialLocation(search, record.turns)
   const [query, setQuery] = useState('')
   const [pickerOpen, setPickerOpen] = useState(record.bookIds.length === 0)
   const [name, setName] = useState(record.name)
@@ -80,8 +87,6 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
   const [pending, setPending] = useState(false)
   const [editing, setEditing] = useState(false)
   const priorDraft = useRef('')
-  const listRef = useRef<HTMLDivElement>(null)
-  const followScroll = useRef(true)
   const questionRef = useRef<HTMLTextAreaElement>(null)
   const busy = workbenchBusy(record)
   const scopeIds = editing ? record.turns.at(-1)!.bookIds : record.bookIds
@@ -104,9 +109,6 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
     setError(''); setPending(true)
     try { await action() } catch (cause) { setError(readableError(cause, copy('workbench.saveFailed'))) } finally { setPending(false) }
   }
-  useEffect(() => {
-    if (followScroll.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
-  }, [record.turns])
 
   return <div className="multi-book-workbench" data-testid="workbench-detail">
     <header className="workbench-header" data-testid="workbench-header">
@@ -116,6 +118,7 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
         <input aria-label={copy('workbench.name')} value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
         {name.trim() !== record.name && <button className="icon-button" type="submit" disabled={!name.trim()} aria-label={copy('workbench.rename')}><Check size={15} /></button>}
       </form>
+      <div className="conversation-search-slot" ref={setTarget} />
       <div className="workbench-header-actions">
         <span className="workbench-save-status" role="status">{controller.errors[record.id] ? copy('workbench.notSaved') : controller.dirty.includes(record.id) ? copy('workbench.saving') : copy('workbench.saved')}</span>
         <button className="icon-button" type="button" disabled={pending || busy} onClick={() => void run(async () => { await controller.flush(record.id); await window.readerApi.exportWorkbench(record.id) })} aria-label={copy('workbench.export')} title={copy('workbench.export')}><Download size={16} /></button>
@@ -162,13 +165,14 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
         <p className="workbench-hint">{copy('workbench.changedSources')}</p>
       </aside>
       <section className="workbench-conversation" aria-label={copy('workspace.conversation')}>
-        <div className="workbench-turns" ref={listRef} onScroll={() => { const list = listRef.current; if (list) followScroll.current = list.scrollHeight - list.scrollTop - list.clientHeight < 100 }}>
+        <AnswerScroll className="workbench-turns" turns={record.turns} search={search} initial={initial}>
           {record.turns.length === 0 && <div className="empty-state workbench-empty"><div className="empty-icon"><BookOpen size={24} /></div><strong>{copy('workbench.empty')}</strong><p>{copy('workbench.question')}</p></div>}
           <div className="conversation-list" aria-live="polite">
-            {record.turns.map((turn, index) => <article className={`conversation-turn workbench-turn is-${turn.status}`} data-testid="workbench-turn" key={turn.id}>
+            {record.turns.map((turn, index) => <article className={`conversation-turn workbench-turn is-${turn.status}`} data-testid="workbench-turn" data-turn-id={turn.id} key={turn.id}>
               <QuestionBubble action="ask" label={copy('assistant.actionAsk')} question={turn.question} />
               <div className="answer-card">
-                <WorkbenchAnswer turn={turn} model={provider.model} bookTitles={bookTitles} availableBookIds={availableBookIds} onNavigate={onNavigate} uiLanguage={uiLanguage} />
+                <WorkbenchAnswer turn={turn} model={provider.model} bookTitles={bookTitles} availableBookIds={availableBookIds} onNavigate={onNavigate} uiLanguage={uiLanguage}
+                  sourceOpen={!!initial?.sourceOpen && initial.turnId === turn.id} />
                 {(turn.usage?.totalTokens || turn.durationMs !== undefined || (index === record.turns.length - 1 && !busy && !editing)) && <footer className="answer-footer">
                   <AnswerMetadata usage={turn.usage} durationMs={turn.durationMs} />
                   {index === record.turns.length - 1 && !busy && !editing && <span className="answer-retry-actions">
@@ -179,10 +183,10 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
               </div>
             </article>)}
           </div>
-        </div>
+        </AnswerScroll>
         <AssistantComposer inputRef={questionRef} inputTestId="workbench-question" sendTestId="workbench-send" stopTestId="workbench-stop"
           draft={record.draft} onDraftChange={(draft) => change({ draft })} placeholder={copy('workbench.question')} canAsk={!blocked} busy={busy}
-          onSubmit={(event) => { event.preventDefault(); if (!blocked && !busy && record.draft.trim()) { followScroll.current = true; void controller.submit(record.id, provider.model, editing, editing ? record.draft : undefined); setEditing(false) } }}
+          onSubmit={(event) => { event.preventDefault(); if (!blocked && !busy && record.draft.trim()) { void controller.submit(record.id, provider.model, editing, editing ? record.draft : undefined); setEditing(false) } }}
           onCancel={() => void run(() => controller.cancel(record.id))}
           heading={editing && <div className="composer-hint"><PenLine size={14} /><span>{copy('workbench.editing')}</span><button className="text-button" type="button" onClick={() => { setEditing(false); change({ draft: priorDraft.current }) }}>{copy('common.back')}</button></div>}
           blockedReason={blocked} onResolve={!configured ? onConfigure : undefined} resolveLabel={copy('settings.title')}

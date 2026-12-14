@@ -63,6 +63,24 @@ describe('pending session saves', () => {
     expect(saves.pending).toBe(false)
   })
 
+  it('acknowledges an immutable retry when an intervening edit is reverted before it finishes', async () => {
+    const retry = deferred()
+    const write = vi.fn().mockRejectedValueOnce(new Error('disk full')).mockReturnValueOnce(retry.promise)
+    const saves = new PendingSaves<{ draft: string }>(write, undefined, (a, b) => a.draft === b.draft)
+    await expect(saves.save('book-a', { draft: 'original' })).rejects.toThrow('disk full')
+    const pending = saves.retry()
+    await Promise.resolve()
+    const edited = saves.save('book-a', { draft: 'edited' })
+    const reverted = saves.save('book-a', { draft: 'original' })
+    expect(saves.pendingCount).toBe(1)
+    retry.resolve()
+    await Promise.all([pending, edited, reverted])
+    await saves.save('book-a', { draft: 'original' })
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(saves.failed).toBe(false)
+    expect(saves.pending).toBe(false)
+  })
+
   it('saves an edit that arrives immediately after storage acknowledgement', async () => {
     const first = deferred()
     const write = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(undefined)

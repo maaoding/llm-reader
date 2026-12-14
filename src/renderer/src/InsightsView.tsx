@@ -2,15 +2,26 @@ import { AlertCircle, Bookmark, Download, LoaderCircle, RefreshCw, Search, Searc
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isPdfImageRegion, type InsightArchivePreview, type InsightExportScope } from '@shared/contracts'
 import { copy, copyIn, getCopyLanguage, getCopyLocale, type UiLanguage } from '@shared/copy'
-import { MarkedText } from './MarkedText'
+import { MarkedExcerpt, MarkedText } from './MarkedText'
 import { normalizeNeedle } from './highlight'
 import { AnswerText } from './AnswerText'
 import { WebSources } from './WebSources'
 import { observeNearby } from './viewport-observer'
+import type { ConversationHit } from './conversation-search'
+import { resultTop, useResultPosition, type ResultPosition, type ResultReturn } from './use-result-return'
 
 type InsightScope = 'all' | 'book'
 
 const archiveDateFormats = new Map<string, Intl.DateTimeFormat>()
+
+function archiveHit(insight: InsightArchivePreview, query: string): ConversationHit | undefined {
+  const needle = normalizeNeedle(query)
+  if (!needle) return
+  const matches = (text: string) => text.toLocaleLowerCase('zh-CN').includes(needle)
+  if (matches(insight.answer)) return { query, field: 'answer' }
+  if (matches(insight.question)) return { query, field: 'question' }
+  if (insight.selection && !isPdfImageRegion(insight.selection) && matches(insight.selection.quote)) return { query, field: 'quote' }
+}
 
 function formatDate(iso: string): string {
   try {
@@ -44,13 +55,28 @@ const InsightAnswerPreview = memo(function InsightAnswerPreview({
     if (!nearby) return
     const answer = hostRef.current?.querySelector<HTMLElement>('.answer-text')
     if (!answer) return
+    const match = needle ? answer.querySelector('mark') : null
+    const code = match?.closest('pre')
     const update = (): void => {
-      answer.classList.toggle('is-clamped', answer.scrollHeight > answer.clientHeight + 1)
+      // Scroll only the three-line preview. Scrolling the mark into view
+      // would also move the whole archive grid while the user is typing.
+      if (match) {
+        const rect = match.getBoundingClientRect()
+        const block = match.closest('p, li, pre, h1, h2, h3, h4') ?? match
+        const padding = Math.max(0, (answer.clientHeight - rect.height) / 2)
+        const top = Math.max(block.getBoundingClientRect().top, rect.top - padding)
+        answer.scrollTop += top - answer.getBoundingClientRect().top
+        if (code) code.scrollLeft += rect.left - code.getBoundingClientRect().left - 12
+      } else answer.scrollTop = 0
+      answer.classList.toggle('is-clamped', answer.scrollHeight > answer.clientHeight + answer.scrollTop + 1)
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     observer?.observe(answer)
-    return () => observer?.disconnect()
+    return () => {
+      observer?.disconnect()
+      if (code) code.scrollLeft = 0
+    }
   }, [nearby, insight, needle, uiLanguage])
 
   return <div className="insight-answer-preview" ref={hostRef}>
@@ -72,6 +98,7 @@ function EmptyState({ icon, title, detail }: { icon: ReactNode; title: string; d
 
 export default function InsightsView({
   viewSwitch,
+  resultReturn,
   insights,
   loading,
   error,
@@ -86,6 +113,7 @@ export default function InsightsView({
   onExportInsights
 }: {
   viewSwitch?: ReactNode
+  resultReturn?: ResultReturn
   insights: InsightArchivePreview[]
   loading: boolean
   error: string
@@ -93,14 +121,21 @@ export default function InsightsView({
   activeBookId: string | null
   pendingDeleteInsightId: string | null
   exporting: boolean
-  onOpenInsight: (insight: InsightArchivePreview, signal: AbortSignal) => Promise<void>
+  onOpenInsight: (insight: InsightArchivePreview, signal: AbortSignal, position: ResultPosition, hit?: ConversationHit) => Promise<void>
   onRequestDeleteInsight: (insightId: string) => void
   onDeleteInsight: (insightId: string) => void
   onCancelDeleteInsight: () => void
   onExportInsights: (scope: InsightExportScope) => void
 }): ReactNode {
-  const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<InsightScope>('all')
+  const [position, setPosition] = useState(() => {
+    const saved = resultReturn?.saved
+    return saved && (!saved.scopeBookId || saved.scopeBookId === activeBookId) ? saved : null
+  })
+  const [query, setQuery] = useState(position?.query ?? '')
+  const [scope, setScope] = useState<InsightScope>(position?.scopeBookId ? 'book' : 'all')
+  const { list, item, resetScroll } = useResultPosition(position, !loading && !error, 'archive')
+  const clearReturn = resultReturn?.clear
+  useLayoutEffect(() => { clearReturn?.() }, [clearReturn])
   const openRequestRef = useRef<{ id: string; controller: AbortController; trigger: HTMLElement } | null>(null)
   const needle = normalizeNeedle(query)
   const uiLanguage = getCopyLanguage()
@@ -113,13 +148,22 @@ export default function InsightsView({
     openRequestRef.current = null
   }
 
+  const resetPosition = (): void => {
+    cancelOpening()
+    setPosition(null)
+    resetScroll()
+  }
+
   const open = (insight: InsightArchivePreview, trigger: HTMLElement): void => {
-    if (openRequestRef.current?.id === insight.id) return
+    const card = trigger.closest('article')
+    if (openRequestRef.current?.id === insight.id || !card || !list.current) return
     cancelOpening()
     const request = { id: insight.id, controller: new AbortController(), trigger }
     openRequestRef.current = request
     trigger.setAttribute('aria-busy', 'true')
-    void onOpenInsight(insight, request.controller.signal).finally(() => {
+    const top = resultTop(card, list.current)
+    const location = { id: insight.id, query, top, scopeBookId: scope === 'book' ? activeBookId ?? undefined : undefined }
+    void onOpenInsight(insight, request.controller.signal, location, archiveHit(insight, query.trim())).finally(() => {
       if (openRequestRef.current !== request) return
       openRequestRef.current = null
       trigger.removeAttribute('aria-busy')
@@ -161,7 +205,7 @@ export default function InsightsView({
               type="search"
               value={query}
               onChange={(event) => {
-                cancelOpening()
+                resetPosition()
                 setQuery(event.target.value)
               }}
               placeholder={copy('insights.searchPlaceholder')}
@@ -176,7 +220,7 @@ export default function InsightsView({
                 className={scope === 'all' ? 'is-active' : ''}
                 aria-pressed={scope === 'all'}
                 onClick={() => {
-                  cancelOpening()
+                  if (scope !== 'all') resetPosition()
                   setScope('all')
                 }}
               >
@@ -189,7 +233,7 @@ export default function InsightsView({
                 aria-pressed={scope === 'book'}
                 disabled={!activeBookId}
                 onClick={() => {
-                  cancelOpening()
+                  if (scope !== 'book') resetPosition()
                   setScope('book')
                 }}
               >
@@ -211,7 +255,7 @@ export default function InsightsView({
         {viewSwitch}
       </header>
 
-      <div className="insights-view insights-workspace" data-testid="insights-view">
+      <div className="insights-view insights-workspace" data-testid="insights-view" ref={list}>
         {loading && <div className="sidebar-loading"><LoaderCircle className="spin" size={17} /> {copy('insights.loading')}</div>}
         {error && <div className="empty-state" role="alert" data-testid="insights-load-error">
           <div className="empty-icon" aria-hidden="true"><AlertCircle size={20} /></div>
@@ -236,7 +280,8 @@ export default function InsightsView({
             {visibleRecords.map((insight) => {
               return (
                 <article
-                  className="insight-item"
+                  className={position?.id === insight.id ? 'insight-item is-returned' : 'insight-item'}
+                  ref={position?.id === insight.id ? item : undefined}
                   data-testid="insight-item"
                   data-insight-id={insight.id}
                   data-book-id={insight.book.id}
@@ -258,8 +303,8 @@ export default function InsightsView({
                       <MarkedText value={insight.book.title} needle={needle} />
                       {insight.book.author ? <> · <MarkedText value={insight.book.author} needle={needle} /></> : null}
                     </span>
-                    <span className="insight-quote">{isPdfImageRegion(insight.selection) ? copy('visual.source', { page: insight.selection.pageNumber }) : insight.selection ? <>“<MarkedText value={insight.selection.quote} needle={needle} />”</> : copy('analysis.bookSource')}</span>
-                    <strong className="insight-question"><MarkedText value={insight.question} needle={needle} /></strong>
+                    <span className="insight-quote">{isPdfImageRegion(insight.selection) ? copy('visual.source', { page: insight.selection.pageNumber }) : insight.selection ? <>“<MarkedExcerpt value={insight.selection.quote} needle={needle} />”</> : copy('analysis.bookSource')}</span>
+                    <strong className="insight-question"><MarkedExcerpt value={insight.question} needle={needle} /></strong>
                     <InsightAnswerPreview insight={insight} needle={needle} uiLanguage={uiLanguage} />
                     {insight.context?.webSearch && <WebSources context={insight.context} uiLanguage={uiLanguage} />}
                   </div>

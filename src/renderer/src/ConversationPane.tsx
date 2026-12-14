@@ -1,12 +1,13 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useId, useLayoutEffect, useRef, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { AlertCircle, ArrowLeft, BookOpen, Bookmark, BookmarkCheck, Copy, PenLine, RefreshCw, Sparkles } from 'lucide-react'
 import { isPdfImageRegion, type BookAnalysisState, type ReaderSource, type ProviderSettings } from '@shared/contracts'
 import { copy, getCopyLanguage, type UiLanguage } from '@shared/copy'
 import type { ConversationTab, ConversationTurn } from './conversation-session'
 import { Select } from './Select'
 import { AssistantComposer } from './AssistantComposer'
+import { AnswerScroll } from './AnswerScroll'
 import { EmptyState } from './EmptyState'
-import { MarkedText } from './MarkedText'
+import { useInitialLocation, type AnswerSearchOptions } from './use-answer-return'
 import { QuestionBubble } from './QuestionBubble'
 import { AnswerText } from './AnswerText'
 import { AnswerMetadata } from './AnswerMetadata'
@@ -58,12 +59,12 @@ export function AssistantScopeControls({ tab, busy, onScope }: { tab: Conversati
   </div>
 }
 
-const ConversationAnswer = memo(function ConversationAnswer({ turn, model, bookTitle, onNavigate, highlight, uiLanguage, documentTarget }: {
+const ConversationAnswer = memo(function ConversationAnswer({ turn, model, bookTitle, onNavigate, sourceOpen, uiLanguage, documentTarget }: {
   turn: ConversationTurn
   model: string
   bookTitle?: string
   onNavigate: (anchor: string, chapterTitle?: string) => void
-  highlight: string
+  sourceOpen: boolean
   uiLanguage: UiLanguage
   documentTarget: Document
 }) {
@@ -74,14 +75,14 @@ const ConversationAnswer = memo(function ConversationAnswer({ turn, model, bookT
   }, [context, onNavigate, turn.selection])
   return <>
     <div className="answer-label"><span><Sparkles size={13} /></span><strong className="answer-model" title={turn.model || model || copy('assistant.modelUnavailable')}>{turn.model || model || copy('assistant.modelUnavailable')}</strong></div>
-    {context && !isPdfImageRegion(context.selection) && <DeferredDetails className="answer-sources" summary={copy('analysis.sourceCount', { count: context.passages.length })}>{() => <>
+    {context && !isPdfImageRegion(context.selection) && <DeferredDetails initiallyOpen={sourceOpen} className="answer-sources" summary={copy('analysis.sourceCount', { count: context.passages.length })}>{() => <>
       {context.webSearch && <strong>{copy('webSearch.bookSourcesTitle')}</strong>}
       {context.coverage.total > 0 && <p className="field-hint">{copy('analysis.coverage', context.coverage)}</p>}
       {context.rerank && <p className="field-hint" data-testid="rerank-result">{copy(context.rerank.status === 'applied' ? 'rerank.applied' : context.rerank.status === 'fallback' ? 'rerank.fallback' : 'rerank.skipped')}</p>}
       <EvidenceSources passages={context.passages} context={context} bookTitle={bookTitle} onNavigate={onNavigate} uiLanguage={uiLanguage} />
     </>}</DeferredDetails>}
     {turn.context?.webSearch && <WebSources context={turn.context} uiLanguage={uiLanguage} />}
-    {turn.answer ? <AnswerText text={turn.answer} selection={turn.selection} context={turn.context} bookTitle={bookTitle} onNavigate={navigate} highlight={highlight} uiLanguage={uiLanguage} documentTarget={documentTarget} />
+    {turn.answer ? <AnswerText text={turn.answer} selection={turn.selection} context={turn.context} bookTitle={bookTitle} onNavigate={navigate} uiLanguage={uiLanguage} documentTarget={documentTarget} />
       : turn.status === 'streaming' ? <div className="answer-thinking"><i /><i /><i /><span>{copy(turn.webSearchPhase === 'deciding' ? 'webSearch.deciding' : turn.webSearchPhase === 'searching' ? 'webSearch.searching' : 'assistant.thinking')}</span></div>
         : turn.status === 'queued' ? <div className="answer-thinking is-queued"><span>{copy('assistant.queued')}</span></div> : null}
     {turn.status === 'streaming' && turn.answer && <span className="stream-caret" aria-label={copy('assistant.generatingAria')} />}
@@ -90,14 +91,14 @@ const ConversationAnswer = memo(function ConversationAnswer({ turn, model, bookT
 })
 
 const ConversationTurnCard = memo(function ConversationTurnCard({
-  turn, model, bookTitle, isLatest, searchNeedle, uiLanguage, documentTarget, onNavigate,
+  turn, model, bookTitle, isLatest, sourceOpen, uiLanguage, documentTarget, onNavigate,
   onSave, onRegenerate, onEditQuestion, canRegenerate, onCopy, canCopy
 }: {
   turn: ConversationTurn
   model: string
   bookTitle?: string
   isLatest: boolean
-  searchNeedle: string
+  sourceOpen: boolean
   uiLanguage: UiLanguage
   documentTarget: Document
   onNavigate: (anchor: string, chapterTitle?: string) => void
@@ -109,10 +110,10 @@ const ConversationTurnCard = memo(function ConversationTurnCard({
   canCopy: boolean
 }): ReactNode {
   return (
-    <article className={`conversation-turn is-${turn.status}`}>
-      <QuestionBubble action={turn.action} label={turn.actionLabel} question={turn.question} needle={searchNeedle} />
+    <article className={`conversation-turn is-${turn.status}`} data-turn-id={turn.id}>
+      <QuestionBubble action={turn.action} label={turn.actionLabel} question={turn.question} />
       <div className="answer-card" data-testid={isLatest ? 'answer-current' : undefined}>
-        <ConversationAnswer turn={turn} model={model} bookTitle={bookTitle} onNavigate={onNavigate} highlight={searchNeedle} uiLanguage={uiLanguage} documentTarget={documentTarget} />
+        <ConversationAnswer turn={turn} model={model} bookTitle={bookTitle} onNavigate={onNavigate} sourceOpen={sourceOpen} uiLanguage={uiLanguage} documentTarget={documentTarget} />
         {turn.status === 'error' && onRegenerate && (
           <div className="answer-retry-actions">
             <button data-testid="answer-regenerate" type="button" disabled={!canRegenerate} onClick={() => onRegenerate(turn.id)}><RefreshCw size={13} />{copy('assistant.regenerate')}</button>
@@ -168,7 +169,7 @@ export function ConversationPane({
   blockedReason = '',
   onResolve,
   resolveLabel,
-  searchNeedle = '',
+  search,
   onRegenerate,
   onEditQuestion,
   canRegenerate = false
@@ -187,7 +188,7 @@ export function ConversationPane({
   turns: ConversationTurn[]
   provider: ProviderSettings
   activeRequestId: string | null
-  searchNeedle?: string
+  search?: AnswerSearchOptions
   onRegenerate?: (turnId: string) => void
   onEditQuestion?: (turnId: string) => void
   canRegenerate?: boolean
@@ -211,37 +212,15 @@ export function ConversationPane({
   const copyTurn = useCallback((turnId: string, trigger: HTMLElement): void => {
     latestCopyTurn.current(turnId, trigger)
   }, [])
-  const assistantScrollRef = useRef<HTMLDivElement | null>(null)
-  const assistantFollowRef = useRef(true)
   const uiLanguage = getCopyLanguage()
-
-  useLayoutEffect(() => {
-    const container = assistantScrollRef.current
-    if (!container || !assistantFollowRef.current) return
-    container.scrollTop = container.scrollHeight
-  }, [turns])
-
-  // 会话搜索：把第一处匹配带入视图，只调整助手区自身的滚动位置。
-  useEffect(() => {
-    const container = assistantScrollRef.current
-    if (!container || !searchNeedle) return
-    const mark = container.querySelector('mark')
-    if (!mark) return
-    container.scrollTop += mark.getBoundingClientRect().top - container.getBoundingClientRect().top - 24
-  }, [searchNeedle, turns])
+  const initial = useInitialLocation(search, turns)
+  const quote = scope !== 'book' && conversationSelection && !isPdfImageRegion(conversationSelection) ? conversationSelection.quote : undefined
 
   return (
     <>
       {markdownBook && <ConversationMarkdownTools controller={markdown} target={markdownToolsTarget} />}
       {controls}
-      <div
-        className="assistant-scroll"
-        ref={assistantScrollRef}
-        onScroll={(event) => {
-          const container = event.currentTarget
-          assistantFollowRef.current = container.scrollHeight - container.scrollTop - container.clientHeight < 40
-        }}
-      >
+      <AnswerScroll className="assistant-scroll" turns={turns} search={search} initial={initial} quote={quote}>
         {!conversationSelection && turns.length === 0 && emptyState}
         {!emptyState && !conversationSelection && turns.length === 0 && scope !== 'book' && (
           <EmptyState icon={<Sparkles size={21} />} title={copy('assistant.emptyTitle')} detail={copy('assistant.emptyDetail')} />
@@ -250,7 +229,7 @@ export function ConversationPane({
         {conversationSelection && scope !== 'book' && (
           <div className="source-card">
             <div className="source-card-header"><span>{copy('assistant.sourceTitle')}</span><small>{isPdfImageRegion(conversationSelection) ? copy('visual.source', { page: conversationSelection.pageNumber }) : copy('assistant.sourceSummary', { chapter: conversationSelection.chapterTitle || copy('common.currentChapter'), count: selectedPassageCount })}</small></div>
-            {isPdfImageRegion(conversationSelection) ? <p>{copy('visual.reviewHint')}</p> : <blockquote>“<MarkedText value={conversationSelection.quote} needle={searchNeedle} />”</blockquote>}
+            {isPdfImageRegion(conversationSelection) ? <p>{copy('visual.reviewHint')}</p> : <blockquote>“<span data-search-quote>{quote}</span>”</blockquote>}
             <button type="button" onClick={() => onNavigate(conversationSelection.anchor, isPdfImageRegion(conversationSelection) ? undefined : conversationSelection.chapterTitle)}><ArrowLeft size={13} />{copy('assistant.backToSource')}</button>
           </div>
         )}
@@ -259,14 +238,14 @@ export function ConversationPane({
             const isLatest = index === turns.length - 1
             const canEdit = isLatest && !activeRequestId
             return <ConversationTurnCard key={turn.id} turn={turn} isLatest={isLatest} model={provider.model} bookTitle={bookTitle}
-              uiLanguage={uiLanguage} documentTarget={documentTarget} searchNeedle={searchNeedle}
+              uiLanguage={uiLanguage} documentTarget={documentTarget} sourceOpen={!!initial?.sourceOpen && initial.turnId === turn.id}
               onNavigate={onNavigate} onSave={showSave ? onSave : undefined}
               onRegenerate={canEdit ? onRegenerate : undefined} onEditQuestion={canEdit ? onEditQuestion : undefined}
               canRegenerate={canEdit && canRegenerate} onCopy={markdownBook ? copyTurn : undefined}
               canCopy={markdown.canCopyTurn(turn)} />
           })}
         </div>
-      </div>
+      </AnswerScroll>
       {turns.at(-1)?.status === 'completed' && completionHint}
       <AssistantComposer inputRef={followupRef} draft={draft} onDraftChange={onDraftChange}
         placeholder={scope === 'book' ? copy('analysis.bookQuestion') : conversationSelection ? (turns.length ? copy('assistant.placeholderFollowup') : copy('assistant.placeholderFirst')) : copy('assistant.placeholderNoSelection')}

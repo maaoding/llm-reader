@@ -348,7 +348,7 @@ test('uses three compact library columns at 1180px and two at 940px', async () =
     await mkdir(fixtureDirectory, { recursive: true })
     const paths = Array.from({ length: 6 }, (_, index) => join(fixtureDirectory, `${index === 0 ? '一本书名很长很长用于验证最多显示两行而不会撑宽卡片-' : 'grid-book-'}${index + 1}.txt`))
     await Promise.all(paths.map((path, index) => writeFile(path, `紧凑书库卡片 ${index + 1}`, 'utf8')))
-    const launched = await launchReader({ userData: workspace.userData })
+    const launched = await launchReader({ userData: workspace.userData, fixedDeviceScale: true })
     application = launched.application
     const { page } = launched
     await stubImportDialog(application, paths)

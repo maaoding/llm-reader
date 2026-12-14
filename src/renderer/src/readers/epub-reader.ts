@@ -618,8 +618,8 @@ export class EpubReaderAdapter implements ReaderAdapter {
     return isCurrent() ? results : []
   }
 
-  async goTo(anchor: string): Promise<void> {
-    return this.enqueueNavigation(() => this.displayAnchor(anchor))
+  async goTo(anchor: string, isCurrent?: () => boolean): Promise<void> {
+    return this.enqueueNavigation(() => this.displayAnchor(anchor, isCurrent))
   }
 
   private enqueueNavigation(navigate: () => Promise<void>): Promise<void> {
@@ -632,7 +632,8 @@ export class EpubReaderAdapter implements ReaderAdapter {
     return pending
   }
 
-  private async displayAnchor(anchor: string): Promise<void> {
+  private async displayAnchor(anchor: string, isCurrent?: () => boolean): Promise<void> {
+    if (isCurrent && !isCurrent()) return
     const rendition = this.requireRendition()
     if (
       !isEpubCfi(anchor) &&
@@ -648,6 +649,7 @@ export class EpubReaderAdapter implements ReaderAdapter {
       await rendition.display(anchor)
       if (isEpubCfi(anchor)) {
         await this.waitForLayout()
+        if (isCurrent && !isCurrent()) return
         const sectionIndex = this.spineIndexFromCfi(anchor)
         const renderedContents = this.currentContents(rendition).find(
           (contents) => contents.sectionIndex === sectionIndex

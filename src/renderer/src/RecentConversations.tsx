@@ -6,20 +6,40 @@ import { MarkedText } from './MarkedText'
 import { normalizeNeedle } from './highlight'
 import { runCancellableSearch } from './cancellable-search'
 import { focusSearchInput, isFindShortcut } from './search-shortcuts'
+import type { RecentHit } from './conversation-search'
+import { resultTop, useResultPosition, type ResultPosition, type ResultReturn } from './use-result-return'
 
 export type RecentConversationOutcome = 'restored' | 'missing' | 'blocked'
+export interface RecentSelection {
+  hit?: RecentHit
+  position: ResultPosition
+}
 
 interface RecentConversationsProps {
   current?: { bookId: string; conversationId: string; onList: () => Promise<BookSessionSummary[]> }
   disabled: boolean
-  onRestore: (bookId: string, conversationId: string, signal: AbortSignal) => Promise<RecentConversationOutcome>
+  resultReturn?: ResultReturn
+  onRestore: (bookId: string, conversationId: string, signal: AbortSignal, selection?: RecentSelection) => Promise<RecentConversationOutcome>
+}
+
+function resultId(item: { bookId: string; conversationId: string }): string {
+  return `${item.bookId}:${item.conversationId}`
+}
+
+// Opening a conversation can save its draft and bump it to the top. Reuse
+// the previous order for surviving IDs only, never the old excerpts.
+function inReadingOrder(result: BookSessionSearchResult, position: ResultPosition | null): BookSessionSearchResult {
+  if (!position?.recentOrder || !result.matches.some((item) => resultId(item) === position.id)) return result
+  const order = new Map(position.recentOrder.map((id, index) => [id, index]))
+  const rank = (item: BookSessionSearchResult['matches'][number]) => order.get(resultId(item)) ?? order.size
+  return { ...result, matches: [...result.matches].sort((a, b) => rank(a) - rank(b)) }
 }
 
 function sessionTitle(item: BookSessionSummary): string {
   return item.title || copy(item.scope === 'book' ? 'analysis.book' : 'analysis.selection')
 }
 
-export function RecentConversations({ current, disabled, onRestore }: RecentConversationsProps) {
+export function RecentConversations({ current, disabled, resultReturn, onRestore }: RecentConversationsProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [items, setItems] = useState<BookSessionSummary[]>([])
   const [listLoading, setListLoading] = useState(false)
@@ -27,6 +47,8 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
   const [query, setQuery] = useState('')
   const [composing, setComposing] = useState(false)
   const [result, setResult] = useState<BookSessionSearchResult | null>(null)
+  const [position, setPosition] = useState<ResultPosition | null>(null)
+  const { list, item: returnedItem } = useResultPosition<HTMLButtonElement>(position, isOpen && !!result, 'recent')
   const [searchFailed, setSearchFailed] = useState(false)
   const [searchAttempt, setSearchAttempt] = useState(0)
   const [restoring, setRestoring] = useState(false)
@@ -51,7 +73,7 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
   useEffect(() => () => controllerRef.current?.abort(), [])
 
   useLayoutEffect(() => {
-    if (isOpen) queryRef.current?.focus({ preventScroll: true })
+    if (isOpen) focusSearchInput(queryRef.current)
   }, [isOpen])
 
   useEffect(() => {
@@ -90,16 +112,16 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
     const timer = window.setTimeout(() => {
       if (!isCurrent()) return
       void runCancellableSearch(search.signal, (id) => window.readerApi.searchRecentBookSessions(query, id)).then((matches) => {
-        if (isCurrent()) setResult(matches)
+        if (isCurrent()) setResult(inReadingOrder(matches, position))
       }, () => {
         if (isCurrent()) setSearchFailed(true)
       })
-    }, 180)
+    }, position ? 0 : 180)
     return () => {
       window.clearTimeout(timer)
       search.abort()
     }
-  }, [isOpen, composing, query, searchAttempt])
+  }, [isOpen, composing, query, searchAttempt, position])
 
   const resetSearch = (): void => {
     searchRevision.current++
@@ -126,7 +148,11 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
     if (isOpen) { close(true); return }
     const controller = new AbortController()
     controllerRef.current = controller
-    setQuery('')
+    const saved = resultReturn?.saved
+    const location = saved && (!current || saved.id === resultId(current)) ? saved : null
+    if (saved) resultReturn.clear()
+    setPosition(location)
+    setQuery(location?.query ?? '')
     setItems([])
     setListFailed(false)
     setListLoading(false)
@@ -135,13 +161,16 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
     void loadRecent(controller.signal)
   }
 
-  const restore = async (bookId: string, conversationId: string): Promise<void> => {
+  const restore = async (bookId: string, conversationId: string, hit?: RecentHit, trigger?: HTMLButtonElement): Promise<void> => {
     const signal = controllerRef.current?.signal
     if (!signal || disabled || restoring) return
     setRestoring(true)
     setRestoreError(null)
     try {
-      const outcome = await onRestore(bookId, conversationId, signal)
+      const selection = trigger && list.current && result ? {
+        hit, position: { id: resultId({ bookId, conversationId }), query, top: resultTop(trigger, list.current), recentOrder: result.matches.map(resultId) }
+      } : undefined
+      const outcome = await onRestore(bookId, conversationId, signal, selection)
       if (signal.aborted) return
       if (outcome === 'restored') { close(true); return }
       if (outcome === 'missing') {
@@ -181,7 +210,7 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
         <input ref={queryRef} type="search" data-testid="recent-conversation-query" aria-label={searchLabel}
           placeholder={copy('assistant.recentSearchPlaceholder')} value={query} maxLength={RECENT_BOOK_SESSION_QUERY_LIMIT}
           onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
-          readOnly={restoring} onChange={(event) => { resetSearch(); setQuery(event.target.value) }} />
+          readOnly={restoring} onChange={(event) => { resetSearch(); setPosition(null); setQuery(event.target.value) }} />
       </label>
       <small>{copy('assistant.recentSessionsHint')}</small>
       {restoring && <p role="status">{copy('assistant.sessionLoading')}</p>}
@@ -193,17 +222,23 @@ export function RecentConversations({ current, disabled, onRestore }: RecentConv
         {!composing && !searchFailed && !result && <p role="status">{copy('assistant.recentSearchLoading')}</p>}
         {!restoreError && result?.matches.length === 0 && <p role="status">{copy('assistant.recentSearchEmpty')}</p>}
         {result?.hasMore && <small role="status">{copy('assistant.recentSearchLimit', { count: RECENT_BOOK_SESSION_SEARCH_LIMIT })}</small>}
-        {result && result.matches.length > 0 && <div className="recent-conversations-list">
-          {result.matches.map((item) => <button type="button" data-testid="recent-conversation-result" key={`${item.bookId}:${item.conversationId}`}
-            disabled={disabled || restoring} onClick={() => void restore(item.bookId, item.conversationId)}>
-            <strong>{item.matchField === 'book' ? <MarkedText value={item.excerpt} needle={needle} /> : item.bookTitle}</strong>
-            <span>{sessionTitle(item)}</span>
-            {item.matchField !== 'book' && <span className="recent-conversation-excerpt">
-              <small>{copy(item.matchField === 'question' ? 'assistant.recentSearchQuestion' : 'assistant.recentSearchAnswer')} · </small>
-              <MarkedText value={item.excerpt} needle={needle} />
-            </span>}
-            <small><time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString(getCopyLocale())}</time></small>
-          </button>)}
+        {result && result.matches.length > 0 && <div className="recent-conversations-list" ref={list}>
+          {result.matches.map((item) => {
+            const id = resultId(item)
+            const returned = position?.id === id
+            return <button type="button" data-testid="recent-conversation-result" key={id}
+              className={returned ? 'is-returned' : undefined} ref={returned ? returnedItem : undefined}
+              disabled={disabled || restoring} onClick={(event) => void restore(item.bookId, item.conversationId,
+                item.matchField === 'book' ? undefined : { query: query.trim(), field: item.matchField, excerpt: item.excerpt }, event.currentTarget)}>
+              <strong>{item.matchField === 'book' ? <MarkedText value={item.excerpt} needle={needle} /> : item.bookTitle}</strong>
+              <span>{sessionTitle(item)}</span>
+              {item.matchField !== 'book' && <span className="recent-conversation-excerpt">
+                <small>{copy(item.matchField === 'question' ? 'assistant.recentSearchQuestion' : 'assistant.recentSearchAnswer')} · </small>
+                <MarkedText value={item.excerpt} needle={needle} />
+              </span>}
+              <small><time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString(getCopyLocale())}</time></small>
+            </button>
+          })}
         </div>}
       </> : current && <>
         {listLoading && <p role="status">{copy('assistant.recentSessionsLoading')}</p>}

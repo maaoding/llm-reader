@@ -29,7 +29,7 @@ test('keeps an unsaved extract draft, retries a failed write and restores the sa
   try {
     const path = join(workspace.root, '批注测试.txt')
     await writeFile(path, '第一章 摘录\n\n这句话保留在原文。\n\n下一段用于跳转。', 'utf8')
-    const launched = await launchReader({ userData: workspace.userData, importPath: path })
+    const launched = await launchReader({ userData: workspace.userData, importPath: path, fixedDeviceScale: true })
     application = launched.application
     const page = launched.page
     await resizeWorkspace(application, page, 1180, 800)
@@ -72,7 +72,7 @@ test('keeps an unsaved extract draft, retries a failed write and restores the sa
     await expect(item.locator('.highlight-note-preview')).toHaveText(note)
     await expect(item.locator('.highlight-tags li')).toHaveText(['Test', '证据'])
 
-    const restarted = await restartReader(application, { userData: workspace.userData })
+    const restarted = await restartReader(application, { userData: workspace.userData, fixedDeviceScale: true })
     application = restarted.application
     await openExtracts(restarted.page)
     const saved = restarted.page.getByTestId('highlight-item')

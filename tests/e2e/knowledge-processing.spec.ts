@@ -323,6 +323,13 @@ test('finds original passages by meaning, jumps, and identifies full-text fallba
     await result.first().click()
     await expect(page.locator('.reader-column')).toHaveAttribute('data-current-chapter-title', /第二章/u)
     await expect(page.getByTestId('reader-host').getByText('个体受到群体压力而改变判断。', { exact: true })).toBeInViewport()
+    const navigation = page.getByTestId('reader-search-navigation')
+    await expect(navigation).toContainText('1 / 1')
+    await expect(navigation.getByRole('button', { name: '上一处' })).toBeDisabled()
+    await expect(navigation.getByRole('button', { name: '下一处' })).toBeDisabled()
+    await navigation.getByRole('button', { name: '关闭搜索导航' }).click()
+    await expect(result).toHaveCount(1)
+    expect(embeddingCalls).toBe(afterIndex + 1)
 
     await chooseAppearance(940, 600, 'dark', 125)
     await openSearch()

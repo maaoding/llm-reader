@@ -102,10 +102,11 @@ for (const fixture of ['plain-dense', 'markdown-dense', 'markdown-deep'] as cons
   const source = fixture === 'markdown-deep' ? `${'甲😀'.repeat(50_000)}**目标😀**末尾` : denseSearchText
   const query = fixture === 'markdown-deep' ? '目标😀' : denseSearchQuery
   await adapter.open(new TextEncoder().encode(source))
-  const revision = Reflect.get(adapter, 'searchRevision') as number
+  const revision = adapter['searchRevision']
+  const isCurrent = () => revision === adapter['searchRevision']
   const previous = previousSearchOffsets.bind(adapter as unknown as TextSearchFixture)
-  const current = Reflect.get(adapter, 'searchDocument').bind(adapter) as typeof previous
-  const before = () => previous(query, revision), after = () => current(query, revision)
+  const before = () => previous(query, revision)
+  const after = () => adapter['searchDocument'](query, isCurrent)
   const expected = await before()
   expect(await after()).toEqual(expected)
   const points = vi.spyOn(String.prototype, 'codePointAt')

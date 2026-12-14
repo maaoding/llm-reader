@@ -18,6 +18,7 @@ async function stubImportDialog(application: ElectronApplication, paths: string[
 let mockServer: Server
 let endpoint = ''
 let streamCount = 0
+let holdBackgroundAnswer = false
 const streamRequests: { sessionId: string | undefined; body: string }[] = []
 
 async function selectNodeContents(locator: Locator): Promise<void> {
@@ -77,17 +78,23 @@ test.beforeAll(async () => {
       streamCount += 1
       // 分六段慢慢输出，便于在生成过程中切书、排队与清空。
       const chunks = ['临时会话里的回答，', '重启后应当仍在。', '这是第三段，', '用于拉长生成过程。', '这是第五段。', '（流式结束）']
-      chunks.forEach((content, index) => {
-        setTimeout(() => {
-          if (response.writableEnded) return
-          response.write(`data: ${JSON.stringify({
-            id: 'mock-session-persistence-stream',
-            model: 'mock-session-persistence',
-            choices: [{ index: 0, delta: { content } }]
-          })}\n\n`)
-          if (index === chunks.length - 1) response.end('data: [DONE]\n\n')
-        }, index * 600)
-      })
+      const delay = holdBackgroundAnswer ? 100 : 600
+      let index = 0
+      const send = () => {
+        const content = chunks[index]
+        response.write(`data: ${JSON.stringify({
+          id: 'mock-session-persistence-stream',
+          model: 'mock-session-persistence',
+          choices: [{ index: 0, delta: { content } }]
+        })}\n\n`)
+        if (index === chunks.length - 1) {
+          clearInterval(timer)
+          response.end('data: [DONE]\n\n')
+        } else if (index === 0 || !holdBackgroundAnswer) index++
+      }
+      const timer = setInterval(send, delay)
+      response.once('close', () => clearInterval(timer))
+      send()
     })
   })
   await new Promise<void>((resolveListen, reject) => {
@@ -266,7 +273,7 @@ test('keeps the last temporary session per book across restarts and clears it on
   }
 })
 
-test('keeps an answer that finished while another book was active', async () => {
+test('saves another book’s draft during a continuous stream and keeps the background answer on restart', async () => {
   test.setTimeout(120_000)
   const workspace = await createE2eWorkspace('llm-reader-background-session-')
   let application: ElectronApplication | undefined
@@ -288,6 +295,9 @@ test('keeps an answer that finished while another book was active', async () => 
     await expect(page.locator('.reader-document--txt')).toBeVisible()
     await configureProvider(page)
 
+    const books = await page.evaluate(() => window.readerApi.listBooks())
+    const [first, second] = titles.map(title => books.find(book => book.title === title)!.id)
+    holdBackgroundAnswer = true
     await selectNodeContents(page.getByTestId('reader-host').locator('p').first())
     await expect(page.getByTestId('selection-toolbar')).toBeVisible()
     await page.getByTestId('action-explain').click()
@@ -298,7 +308,13 @@ test('keeps an answer that finished while another book was active', async () => 
     await page.getByTestId('book-item').filter({ hasText: titles[1] }).click()
     await page.getByTestId('workspace-tab-reading').click()
     await expect(page.locator('.workspace-book-title h1')).toHaveText(titles[1])
-    await page.waitForTimeout(3_000)
+    const draft = '后台仍在回答时保存的草稿'
+    await page.locator('.right-sidebar [data-testid="followup-input"]').fill(draft)
+    await expect.poll(() => page.evaluate(async id => (await window.readerApi.getBookSession(id))?.draft, second)).toBe(draft)
+    expect(await page.evaluate(async id => (await window.readerApi.getBookSession(id))?.turns.length ?? 0, first)).toBe(0)
+    holdBackgroundAnswer = false
+    await expect.poll(() => page.evaluate(async id => (await window.readerApi.getBookSession(id))?.turns.at(-1)?.answer, first))
+      .toContain('（流式结束）')
 
     // 重启后回到第一本：后台完成的回答必须还在。
     const restarted = await restartReader(application, { userData: workspace.userData })
@@ -309,7 +325,9 @@ test('keeps an answer that finished while another book was active', async () => 
     await page.getByTestId('workspace-tab-reading').click()
     await expect(page.locator('.right-sidebar .conversation-turn')).toHaveCount(1)
     await expect(page.locator('.right-sidebar')).toContainText('（流式结束）')
+    expect(await page.evaluate(async id => (await window.readerApi.getBookSession(id))?.draft, second)).toBe(draft)
   } finally {
+    holdBackgroundAnswer = false
     await cleanupE2eWorkspace(application, workspace.root)
   }
 })

@@ -467,6 +467,8 @@
 | assistant.sourceTitle | 选中的原文 |
 | assistant.sourceSummary | {chapter} · 参考附近 {count} 段原文 |
 | assistant.backToSource | 回到原文 |
+| assistant.jumpToLatest | 回到最新 |
+| assistant.newContent | 有新内容 |
 | assistant.thinking | 正在结合原文思考 |
 | assistant.generatingAria | 正在生成 |
 | assistant.modelUnavailable | 未知模型 |
@@ -482,7 +484,9 @@
 | assistant.regenerate | 重新生成 |
 | assistant.editQuestion | 编辑问题 |
 | assistant.searchConversation | 搜索当前会话 |
-| assistant.searchTurns | {count} 轮匹配 |
+| assistant.conversationOutline | 对话目录 |
+| assistant.searchNone | 未找到 |
+| assistant.searchClose | 关闭搜索 |
 | assistant.insightLabel | 已归档的回答 |
 | assistant.insightFollowupLabel | 追问 |
 | assistant.stop | 停止生成 |
@@ -852,6 +856,10 @@
 | reader.returnToReading | 返回阅读处 |
 | reader.searchOpen | 搜索本书 |
 | reader.searchTitle | 搜索本书 |
+| reader.searchPrevious | 上一处 |
+| reader.searchNext | 下一处 |
+| reader.searchPosition | 第 {index} 处，共 {count} 处 |
+| reader.searchDismiss | 关闭搜索导航 |
 | reader.searchInputAria | 输入书内搜索词 |
 | reader.searchPlaceholder | 搜索本书内容… |
 | reader.searchSubmit | 搜索 |

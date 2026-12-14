@@ -65,6 +65,16 @@ async function setup(toc: Array<{ href: string; label: string }>, spineHref: str
   return { ...fixture, host, adapter, onRelocated }
 }
 
+it('skips a stale search jump still queued behind the current EPUB display', async () => {
+  const { display, adapter } = await setup([{ label: '海岸', href: 'shore.xhtml' }], 'shore.xhtml')
+  display.mockClear()
+  let current = true
+  const pending = adapter.goTo('epubcfi(/6/2!/4/1:0)', () => current)
+  current = false
+  await pending
+  expect(display).not.toHaveBeenCalled()
+})
+
 it('does not repeatedly decode a 5,000-entry TOC while reporting the current chapter', async () => {
   const toc = Array.from({ length: 5_000 }, (_, index) => ({ href: `chapter-${index}.xhtml`, label: `章 ${index}` }))
   const { relocate, onRelocated } = await setup(toc, toc.at(-1)!.href)

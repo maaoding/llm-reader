@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import React, { createRef, type ComponentProps } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BookRecord, ContextSnapshot, ProviderSettings, WorkbenchRecord } from '../../src/shared/contracts'
 import { copyIn, setCopyLanguage } from '../../src/shared/copy'
 import { ConversationPane } from '../../src/renderer/src/ConversationPane'
+import { AnswerScroll } from '../../src/renderer/src/AnswerScroll'
 import WorkbenchesView from '../../src/renderer/src/WorkbenchesView'
 import type { ConversationTurn } from '../../src/renderer/src/conversation-session'
 
@@ -57,6 +58,115 @@ function workbenchProps(turns: ConversationTurn[]): ComponentProps<typeof Workbe
 beforeEach(() => { answerRenders.mockClear(); setCopyLanguage('zh') })
 afterEach(() => { cleanup(); setCopyLanguage('zh') })
 
+it.each(['single', 'workbench'])('pauses follow beyond 60px in %s and resumes on jump, scroll or submit', (surface) => {
+  const renderTurns = (...turns: ConversationTurn[]) => surface === 'single'
+    ? <ConversationPane {...singleProps(turns)} />
+    : <WorkbenchesView {...workbenchProps(turns)} />
+  const stream = { ...turn(1), status: 'streaming' as const }
+  const view = render(renderTurns(stream))
+  const list = view.container.querySelector<HTMLElement>('.assistant-scroll, .workbench-turns')!
+  Object.defineProperties(list, { clientHeight: { value: 300 }, scrollHeight: { value: 1000 } })
+  const scroll = (value: number) => { list.scrollTop = value; fireEvent.scroll(list) }
+  const jump = () => screen.getByTestId('jump-to-latest')
+  scroll(639)
+  view.rerender(renderTurns({ ...stream, answer: '继续生成' }))
+  expect(jump().textContent).toBe('有新内容')
+  expect(list.scrollTop).toBe(639)
+  view.rerender(renderTurns(turn(1)))
+  expect(list.scrollTop).toBe(639)
+  expect(jump().textContent).toBe('回到最新')
+  fireEvent.click(jump())
+  expect(list.scrollTop).toBe(1000)
+  expect(screen.queryByTestId('jump-to-latest')).toBeNull()
+  scroll(0)
+  scroll(640)
+  view.rerender(renderTurns(turn(1)))
+  expect(list.scrollTop).toBe(1000)
+  scroll(0)
+  view.rerender(renderTurns(turn(1), { ...turn(2), status: 'queued' }))
+  expect(list.scrollTop).toBe(1000)
+  expect(screen.queryByTestId('jump-to-latest')).toBeNull()
+})
+
+it('locates a delayed first match once and leaves subsequent scrolling to the reader', async () => {
+  const search = { session: 'single', target: document.createElement('div') }
+  const pane = (answer: string) => <ConversationPane
+    {...singleProps([{ ...turn(1), answer, status: 'streaming' }])} search={search} />
+  const view = render(pane('海上'))
+  const input = search.target.querySelector('input')!
+  fireEvent.change(input, { target: { value: '航线' } })
+  await waitFor(() => expect(search.target.querySelector('small')?.textContent).toBe('未找到'))
+  const list = view.container.querySelector<HTMLElement>('.assistant-scroll')!
+  Object.defineProperties(list, { clientHeight: { value: 300 }, scrollHeight: { value: 1000 } })
+  list.scrollTop = 500
+  fireEvent.scroll(list)
+  view.rerender(pane('海上航线'))
+  await waitFor(() => expect(search.target.querySelector('small')?.textContent).toBe('1/1'))
+  expect(list.scrollTop).toBeLessThan(500)
+  list.scrollTop = 260
+  fireEvent.scroll(list)
+  view.rerender(pane('海上航线的变化'))
+  expect(list.scrollTop).toBe(260)
+  fireEvent.change(input, { target: { value: '变化' } })
+  await waitFor(() => expect(list.scrollTop).toBeLessThan(260))
+})
+
+it('keeps an explicit outline jump above an incoming first search hit and respects the draft', async () => {
+  const search = { session: 'single', target: document.createElement('div') }
+  const first: ConversationTurn = { ...turn(1), action: 'explain', actionLabel: '理清思路', question: '很长的固定提示词' }
+  const pane = (answer: string) => <ConversationPane {...singleProps([first, { ...turn(2), answer, status: 'streaming' }])}
+    draft="草稿" search={search} />
+  const view = render(pane('海上'))
+  const input = search.target.querySelector('input')!
+  fireEvent.change(input, { target: { value: '新航线' } })
+  await waitFor(() => expect(search.target.querySelector('small')?.textContent).toBe('未找到'))
+  const list = view.container.querySelector<HTMLElement>('.assistant-scroll')!
+  Object.defineProperties(list, { clientHeight: { value: 300 }, scrollHeight: { value: 1600 } })
+  list.scrollTop = 1300
+  fireEvent.scroll(list)
+  const card = list.querySelector<HTMLElement>('[data-turn-id="1"]')!
+  vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ top: -1000 } as DOMRect)
+  vi.spyOn(card.querySelector('.answer-card')!, 'getBoundingClientRect').mockReturnValue({ top: -940 } as DOMRect)
+  fireEvent.click(search.target.querySelector('[data-testid="conversation-outline-open"]')!)
+  const items = search.target.querySelectorAll('nav button')
+  expect(items[0].textContent).toContain('理清思路')
+  expect(items[0].textContent).not.toContain(first.question)
+  expect(items[1].getAttribute('aria-current')).toBe('location')
+  fireEvent.click(items[0])
+  expect(list.scrollTop).toBe(284)
+  view.rerender(pane('海上的新航线'))
+  await waitFor(() => expect(search.target.querySelector('small')?.textContent).toBe('1/1'))
+  expect(list.scrollTop).toBe(284)
+  expect(screen.getByTestId('jump-to-latest').textContent).toBe('有新内容')
+  expect(view.container.querySelector('textarea')?.value).toBe('草稿')
+  view.rerender(<ConversationPane {...singleProps([first])} search={search} />)
+  expect(search.target.querySelector('[data-testid="conversation-outline-open"]')).toBeNull()
+})
+
+it('prioritizes a returned citation over search and subsequent streaming, even when initially near the bottom', async () => {
+  const target = document.createElement('div')
+  const search = { session: 'same', target }
+  const initial = { session: 'same', anchor: 'citation' as const, ordinal: 0, turnId: 'one', sourceOpen: false,
+    top: 0, query: '海', index: 1, expanded: true }
+  const pane = (answer: string) => <AnswerScroll search={search} initial={initial} className="assistant-scroll"
+    turns={[{ id: 'one', status: 'streaming', question: '海景' }]}>
+    <article data-turn-id="one"><div className="answer-text"><p>{answer}<button className="citation-valid">来源</button></p></div></article>
+  </AnswerScroll>
+  const view = render(pane('海浪与海风'))
+  await waitFor(() => expect(target.querySelector('small')?.textContent).toBe('2/2'))
+  const list = view.container.querySelector<HTMLElement>('.assistant-scroll')!
+  let height = 320
+  Object.defineProperties(list, { clientHeight: { value: 300 }, scrollHeight: { get: () => height } })
+  fireEvent.scroll(list)
+  expect(screen.queryByTestId('jump-to-latest')).toBeNull()
+  height = 1200
+  view.rerender(pane('海浪与海风，还有海鸟。'))
+  await waitFor(() => expect(target.querySelector('small')?.textContent).toBe('2/3'))
+  expect(list.scrollTop).toBe(0)
+  fireEvent.click(screen.getByTestId('jump-to-latest'))
+  expect(list.scrollTop).toBe(1200)
+})
+
 it('keeps 20 historical single-book answers and current sources idle while text and drafts change', () => {
   const read = vi.fn(() => '活动证据')
   const history = Array.from({ length: 20 }, (_, index) => turn(index))
@@ -72,18 +182,20 @@ it('keeps 20 historical single-book answers and current sources idle while text 
   expect(screen.getByTestId('answer-current').textContent).toContain('活动回答 10')
 })
 
-it('refreshes single-book navigation, search, language and replaced evidence without stale callbacks', () => {
+it('refreshes single-book navigation, search, language and replaced evidence without stale callbacks', async () => {
   const props = singleProps([turn(1)])
   const view = render(<ConversationPane {...props} />)
   const latestNavigate = vi.fn()
-  view.rerender(<ConversationPane {...props} onNavigate={latestNavigate} searchNeedle="历史回答" />)
-  expect(view.container.querySelector('.answer-text mark')?.textContent).toBe('历史回答')
+  const search = { session: 'single', target: document.createElement('div') }
+  view.rerender(<ConversationPane {...props} onNavigate={latestNavigate} search={search} />)
+  fireEvent.change(search.target.querySelector('input')!, { target: { value: '历史回答' } })
+  await waitFor(() => expect(search.target.querySelector('small')?.textContent).toBe('1/1'))
   fireEvent.click(screen.getByTestId('citation-valid'))
   fireEvent.click(screen.getByTestId('source-preview-jump'))
   expect(latestNavigate).toHaveBeenLastCalledWith('txt:0:6', '第一章')
   expect(props.onNavigate).not.toHaveBeenCalled()
   setCopyLanguage('en')
-  view.rerender(<ConversationPane {...props} onNavigate={latestNavigate} searchNeedle="历史回答" />)
+  view.rerender(<ConversationPane {...props} onNavigate={latestNavigate} search={search} />)
   expect(screen.getByTestId('citation-unverified').textContent).toBe(copyIn('en', 'assistant.citationUnverified'))
   const changed = context('first', () => '替换后的证据')
   changed.passages[0].anchor = 'txt:10:16'

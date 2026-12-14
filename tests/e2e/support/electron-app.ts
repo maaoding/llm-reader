@@ -12,6 +12,8 @@ export interface LaunchReaderOptions {
   userData: string
   importPath?: string
   env?: NodeJS.ProcessEnv
+  // Keep exact CSS breakpoint sizes on Windows displays with fractional DPI.
+  fixedDeviceScale?: boolean
 }
 
 export async function createE2eWorkspace(prefix: string): Promise<E2eWorkspace> {
@@ -26,7 +28,7 @@ export async function launchReader(options: LaunchReaderOptions): Promise<{
   const executablePath = process.env.LLM_READER_E2E_EXECUTABLE
   const application = await electron.launch({
     ...(executablePath ? { executablePath } : {}),
-    args: executablePath ? [] : ['.'],
+    args: [...(options.fixedDeviceScale ? ['--force-device-scale-factor=1'] : []), ...(executablePath ? [] : ['.'])],
     env: {
       ...process.env,
       ...options.env,

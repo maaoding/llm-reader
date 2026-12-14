@@ -1,4 +1,4 @@
-import { showLibrary, enterReading, resizeWorkspace } from './support/workspace'
+import { showLibrary, enterReading, currentConversationHit, setSearchProfile } from './support/workspace'
 import {
   expect,
   test,
@@ -73,7 +73,7 @@ test('Ctrl+F searches EPUB, highlights navigation, preserves natural position an
     for (const mark of await marks.all()) {
       await expect(mark).toHaveText(/searchtoken/iu)
     }
-    expect(page.getByTestId('reader-search-result').first().locator('p > span')).toHaveCount(0)
+    await expect(page.getByTestId('reader-search-result').first().locator('p > span')).toHaveCount(0)
 
     await page.getByTestId('reader-search-result').last().click()
     await expect.poll(() => currentChapter(page)).toBe('第二章')
@@ -82,7 +82,15 @@ test('Ctrl+F searches EPUB, highlights navigation, preserves natural position an
       host.querySelectorAll('.llm-reader-temporary-highlight').length
     ))).toBeGreaterThan(0)
 
+    const navigation = page.getByTestId('reader-search-navigation')
+    await expect(navigation).toContainText('2 / 2')
+    await navigation.getByRole('button', { name: '上一处' }).click()
+    await expect(navigation).toContainText('1 / 2')
+    await expect.poll(() => currentChapter(page)).toBe('第一章')
+    await navigation.getByRole('button', { name: '下一处' }).click()
+    await expect.poll(() => currentChapter(page)).toBe('第二章')
     await page.getByTestId('reader-return-button').click()
+    await expect(navigation).toBeHidden()
     await expect.poll(() => currentChapter(page)).toBe('第一章')
 
     const sameFragment = await activateEpubLink(page, 'same-fragment')
@@ -126,16 +134,160 @@ test('Ctrl+F searches EPUB, highlights navigation, preserves natural position an
 
 const searchProfiles = [['light', 1180, 800, 100], ['dark', 940, 600, 125]] as const
 
-async function setSearchProfile(application: ElectronApplication, page: Page, [theme, width, height, scale]: typeof searchProfiles[number]) {
-  await resizeWorkspace(application, page, width, height)
-  await page.getByTestId('settings-button').click()
-  await page.getByTestId('settings-nav-appearance').click()
-  await page.getByTestId(`theme-${theme}`).click()
-  await page.getByTestId(`scale-${scale}`).click()
-  await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-theme', theme)
-  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-interface-scale', String(scale))
-}
+test('steps through long TXT matches without reflowing compact reading or losing the answer position', async () => {
+  test.setTimeout(150_000)
+  const workspace = await createE2eWorkspace('reader-steps-')
+  let application: ElectronApplication | undefined
+  try {
+    const source = join(workspace.root, '海岸来信.txt')
+    const passage = '潮水退去，岩石间只剩一条细细的水路。渔船贴着岸边缓缓驶过，船尾的白沫在月光下铺开。' +
+      '我沿旧堤向东走去，听见有人在雾里收网。远处的钟声越过海面，依稀还能听清最后一声。'
+    const entries = Array.from({ length: 12 }, (_, index) =>
+      passage.repeat(9) + '第' + (index + 1) + '夜，灯塔的光扫过港湾，我在航海日志上记下回程的方向。')
+    await writeFile(source, '第一章 海边的夜航\n\n' + entries.join('') + passage.repeat(8), 'utf8')
+    const launched = await launchReader({ userData: workspace.userData, importPath: source, fixedDeviceScale: true })
+    application = launched.application
+    const { page } = launched
+    await showLibrary(page)
+    const book = page.getByTestId('book-item')
+    const bookId = (await book.getAttribute('data-book-id'))!
+    await page.evaluate(async (bookId) => {
+      const answer = ['### 从时间到方向', '这束光把十二个夜晚连在了一起。每当叙述者回到堤岸，读者也就有了新的时间坐标。',
+        ...Array.from({ length: 12 }, (_, i) => '**第' + (i + 1) + '夜**\n\n潮声、钟声和收网的声音衬出海面的安静。灯光再次扫过时，叙述者记下归途的方向。')]
+      await window.readerApi.saveBookSession({ bookId, conversationId: crypto.randomUUID(), scope: 'book',
+        draft: '', selection: null, turns: [{ id: crypto.randomUUID(), action: 'ask', actionLabel: '提问',
+          question: '灯塔在这段叙述中起了什么作用？', answer: answer.join('\n\n'), model: 'fixture', status: 'completed' }] })
+    }, bookId)
+    await book.click()
+    await enterReading(page)
+    const host = page.getByTestId('reader-host')
+    const answer = page.locator('.right-sidebar .assistant-scroll')
+    await expect(answer).toContainText('第12夜')
+    const jump = page.getByTestId('jump-to-latest')
+    const search = page.getByTestId('reader-search-button')
+    const results = page.getByTestId('reader-search-result')
+    const navigation = page.getByTestId('reader-search-navigation')
+    const next = navigation.getByRole('button', { name: '下一处' })
+    const previous = navigation.getByRole('button', { name: '上一处' })
+    const widthOfHost = () => host.evaluate((node) => node.getBoundingClientRect().width)
+    const visibleHit = () => host.evaluate((node) => {
+      const range = CSS.highlights.get('llm-reader-temporary')?.values().next().value
+      if (!(range instanceof Range)) return ''
+      const hit = range.getClientRects()[0]
+      const area = node.getBoundingClientRect()
+      return hit && hit.top >= area.top && hit.bottom <= area.bottom ? range.toString() : ''
+    })
+    for (const [width, height] of [[1180, 800], [940, 600]]) {
+      for (const theme of ['light', 'dark'] as const) {
+        for (const scale of [100, 125] as const) {
+          const profile = [width, height, theme, scale].join('-')
+          await test.step(profile, async () => {
+            await setSearchProfile(launched.application, page, [theme, width, height, scale])
+            expect(await page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height])
+            const closedWidth = await widthOfHost()
+            const compact = width < 1180
+            await answer.evaluate((node) => { node.scrollTop = 0 })
+            await expect(jump).toBeInViewport({ ratio: 1 })
+            await page.keyboard.press('Control+f')
+            const input = page.getByTestId('reader-search-input')
+            await expect(input).toBeFocused()
+            await input.fill('灯塔')
+            await input.press('Enter')
+            await expect(results).toHaveCount(12)
+            expect(closedWidth - await widthOfHost()).toBeCloseTo(compact ? 0 : 280, 0)
+            await results.first().click()
+            await expect(navigation).toContainText('1 / 12')
+            await expect(search).toHaveAttribute('aria-pressed', String(!compact))
+            await expect(previous).toBeDisabled()
+            const start = await host.evaluate((node) => node.scrollTop)
+            await next.click()
+            await expect(navigation).toContainText('2 / 12')
+            await expect.poll(visibleHit).toBe('灯塔')
+            expect(await host.evaluate((node) => node.scrollTop)).toBeGreaterThan(start + height)
+            await next.click()
+            await expect(navigation).toContainText('3 / 12')
+            await expect(navigation).toBeInViewport({ ratio: 1 })
+            await expect.poll(visibleHit).toBe('灯塔')
+            await page.screenshot({ path: test.info().outputPath('reading-' + profile + '.png'), animations: 'disabled', scale: 'css' })
+            if (theme === 'dark' && scale === 125) {
+              await host.evaluate((node) => {
+                const range = CSS.highlights.get('llm-reader-temporary')?.values().next().value
+                if (!(range instanceof Range)) throw new Error('Expected a visible text hit')
+                const selection = window.getSelection()!
+                selection.removeAllRanges()
+                selection.addRange(range.cloneRange())
+                node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+              })
+              const toolbar = page.getByTestId('selection-toolbar')
+              await expect(toolbar).toBeInViewport({ ratio: 1 })
+              const rows = await toolbar.locator('button').evaluateAll((buttons) =>
+                buttons.map((button) => (button as HTMLButtonElement).offsetTop))
+              expect(Math.max(...rows) - Math.min(...rows)).toBeLessThanOrEqual(1)
+              await expect(navigation).toBeHidden()
+              await page.screenshot({ path: test.info().outputPath('selection-' + profile + '.png'), animations: 'disabled', scale: 'css' })
+              await toolbar.locator('.toolbar-close').click()
+              await expect(navigation).toBeVisible()
+            }
+            if (compact) await search.click()
+            await expect(results.nth(2)).toHaveAttribute('aria-current', 'true')
+            await results.last().click()
+            await expect(navigation).toContainText('12 / 12')
+            await expect(next).toBeDisabled()
+            await previous.click()
+            await expect(navigation).toContainText('11 / 12')
+            if (compact) await search.click()
+            await expect(results.nth(10)).toHaveAttribute('aria-current', 'true')
+            await expect(results.nth(10)).toBeInViewport()
+            if (compact) {
+              await expect(navigation).toBeHidden()
+              await page.screenshot({ path: test.info().outputPath('drawer-' + profile + '.png'), animations: 'disabled', scale: 'css' })
+              await search.click()
+            }
+            const top = await host.evaluate((node) => node.scrollTop)
+            await navigation.getByRole('button', { name: '关闭搜索导航' }).click()
+            await expect(navigation).toBeHidden()
+            expect(await host.evaluate((node) => node.scrollTop)).toBe(top)
+            if (compact) await search.click()
+            await expect(input).toHaveValue('灯塔')
+            await expect(results).toHaveCount(12)
+            await expect(page.locator('.reader-search-result[aria-current]')).toHaveCount(0)
+            if (theme === 'light' && scale === 100) {
+              const list = page.getByTestId('reader-search-results')
+              const saved = await list.evaluate((node) => node.scrollTop)
+              expect(saved).toBeGreaterThan(0)
+              await page.getByTestId('reader-contents-button').click()
+              await search.click()
+              expect(await list.evaluate((node) => node.scrollTop)).toBeCloseTo(saved, 0)
+            }
+            await search.click()
+            expect(await answer.evaluate((node) => node.scrollTop)).toBe(0)
+            await jump.click()
+            await expect(jump).toBeHidden()
+            await expect.poll(() => answer.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+          })
+        }
+      }
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await search.click()
+    await expect(page.locator('.left-sidebar')).toHaveCSS('animation-name', 'none')
+    await results.first().click()
+    await expect(navigation).toHaveCSS('animation-name', 'none')
+    await page.getByTestId('workspace-tab-conversation').click()
+    const dialog = page.getByTestId('assistant-dialog')
+    const conversation = dialog.locator('.assistant-scroll')
+    await dialog.getByTestId('conversation-search-input').fill('新的时间坐标')
+    await expect.poll(() => currentConversationHit(page, '.assistant-scroll')).toBe('新的时间坐标')
+    const latest = dialog.getByTestId('jump-to-latest')
+    await expect(latest).toHaveCSS('animation-name', 'none')
+    await page.screenshot({ path: test.info().outputPath('conversation-search.png'), animations: 'disabled', scale: 'css' })
+    await latest.click()
+    await expect(latest).toBeHidden()
+    await expect.poll(() => conversation.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+  } finally {
+    await cleanupE2eWorkspace(application, workspace.root)
+  }
+})
 
 test('keeps Ctrl+F in the current workspace or recent conversations popover', async () => {
   const workspace = await createE2eWorkspace('llm-reader-find-shortcut-')
@@ -261,6 +413,9 @@ test('caps literal TXT search results and refreshes queries across themes and sc
       await expect(results.first()).toContainText('最终目标：独立查询。')
       await results.first().click()
       await expect(page.getByTestId('reader-return-button')).toBeEnabled()
+      // Native fractional DPI can put the CSS viewport just below a whole-pixel breakpoint.
+      const docked = await page.evaluate(() => matchMedia('(min-width: 1180px)').matches)
+      await expect(page.getByTestId('reader-search-button')).toHaveAttribute('aria-pressed', String(docked))
       await expect(page.getByTestId('reader-host').locator('p').filter({ hasText: '最终目标：独立查询。' })).toBeInViewport()
       await expect.poll(() => page.evaluate(() => {
         const registry = (window.CSS as unknown as { highlights: Map<string, Iterable<Range>> }).highlights

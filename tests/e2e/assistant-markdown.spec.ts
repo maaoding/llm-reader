@@ -1,4 +1,4 @@
-import { showLibrary, enterReading, resizeWorkspace } from './support/workspace'
+import { showLibrary, enterReading, resizeWorkspace, currentConversationHit, jumpToPassage } from './support/workspace'
 import {
   expect,
   test,
@@ -228,11 +228,25 @@ test('renders assistant markdown without breaking citation navigation', async ()
     await expect(page.getByTestId('question-prompt')).not.toHaveAttribute('open')
     await page.getByTestId('conversation-search-input').fill('原文')
     await expect(page.getByTestId('question-prompt')).toHaveAttribute('open')
-    await expect(page.getByTestId('question-prompt').locator('mark').first()).toBeVisible()
+    await expect.poll(() => currentConversationHit(page, '.question-prompt')).toBe('原文')
     await page.getByTestId('conversation-search-input').fill('')
     await expect(page.getByTestId('question-prompt')).not.toHaveAttribute('open')
     await expect(page.getByTestId('answer-current').locator('.answer-save')).toHaveCount(0)
     await expect(page.locator('.assistant-dialog .question-bubble')).toContainText('已归档的回答')
+    const find = page.getByTestId('conversation-search-input')
+    await find.fill('[P1]')
+    await expect(page.getByTestId('conversation-search-count')).toHaveText('1/1')
+    await expect.poll(() => currentConversationHit(page, 'pre code')).toBe('[P1]')
+    await jumpToPassage(answer.getByTestId('citation-valid'))
+    await expect(page.locator('.workspace-shell')).toHaveAttribute('data-page', 'reading')
+    await page.getByTestId('workspace-tab-conversation').click()
+    await expect(find).toHaveValue('[P1]')
+    await expect(page.locator('.assistant-session-tab.is-active [data-tab-kind="archive"]')).toHaveCount(1)
+    await expect(page.getByTestId('source-preview')).toHaveCount(0)
+    await expect(answer.getByTestId('citation-valid')).toBeInViewport()
+    await page.locator('.assistant-session-tab-select[data-tab-kind="live"]').first().click()
+    await expect(find).toHaveValue('')
+    await expect(page.getByTestId('conversation-search-count')).toHaveCount(0)
   } finally {
     await cleanupE2eWorkspace(application, workspace.root)
   }
@@ -265,6 +279,8 @@ test('keeps streaming answers pinned to the bottom until the reader scrolls away
       element.scrollTop = 0
       element.dispatchEvent(new Event('scroll'))
     })
+    const jump = page.getByTestId('jump-to-latest')
+    await expect(jump).toHaveText('有新内容')
     await expect(page.getByTestId('answer-current').locator('.answer-code-block')).toBeVisible()
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0)
 
@@ -275,6 +291,12 @@ test('keeps streaming answers pinned to the bottom until the reader scrolls away
     })
     await expect(page.getByTestId('answer-current')).toContainText('最后补充')
     await expect.poll(nearBottom).toBe(true)
+    await expect(jump).toBeHidden()
+    await scroller.evaluate((element) => { element.scrollTop = 0 })
+    await expect(jump).toHaveText('回到最新')
+    await jump.click()
+    await expect.poll(nearBottom).toBe(true)
+    await expect(jump).toBeHidden()
   } finally {
     await cleanupE2eWorkspace(application, workspace.root)
   }
@@ -337,6 +359,17 @@ test('keeps archive follow-up history after reopening and restarting the app', a
     await expect(page.getByTestId('answer-current')).toContainText('这是归档会话里的追问回答，应随归档历史一起保留。')
     await expect(page.locator('.assistant-dialog .question-bubble')).toHaveCount(2)
 
+    const find = page.getByTestId('conversation-search-input')
+    await find.fill('追问')
+    await expect(page.getByTestId('conversation-search-count')).toHaveText('1/2')
+    await find.press('Enter')
+    await expect.poll(() => currentConversationHit(page, '.answer-text')).toBe('追问')
+    await jumpToPassage(page.getByTestId('citation-valid').first())
+    await expect(page.getByTestId('assistant-dialog')).toHaveCount(0)
+    await page.getByTestId('workspace-tab-conversation').click()
+    await expect(page.getByTestId('conversation-search-count')).toHaveText('2/2')
+    await expect(page.getByTestId('citation-valid').first()).toBeInViewport()
+    await expect(page.getByTestId('source-preview')).toHaveCount(0)
     await page.getByTestId('workspace-tab-reading').click()
     await expect(page.getByTestId('assistant-dialog')).toHaveCount(0)
 

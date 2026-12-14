@@ -25,7 +25,7 @@ test('filters one book, exports only the frozen selection and clears selections 
     const text = '第一章 证据阅读\n\n' + quote + '\n\n原文乙需要对照。\n\n本书未选摘录。'
     await writeFile(source, text, 'utf8')
     await writeFile(other, '另一本书的摘录。', 'utf8')
-    const launched = await launchReader({ userData: workspace.userData, importPath: source })
+    const launched = await launchReader({ userData: workspace.userData, importPath: source, fixedDeviceScale: true })
     application = launched.application
     const page = launched.page
     await showLibrary(page)
@@ -58,6 +58,8 @@ test('filters one book, exports only the frozen selection and clears selections 
     await page.getByTestId('book-item').and(page.locator('[data-book-id="' + seeded.first.bookId + '"]')).click()
     await enterReading(page)
     await resizeWorkspace(application, page, 1180, 800)
+    const isDocked = () => page.evaluate(() => matchMedia('(min-width: 1180px)').matches)
+    expect(await isDocked()).toBe(true)
     await page.getByTestId('settings-button').click()
     await page.getByTestId('theme-light').click()
     await page.getByTestId('scale-100').click()
@@ -137,6 +139,7 @@ test('filters one book, exports only the frozen selection and clears selections 
     for (const excluded of ['本书未选摘录', '另一本书的摘录', '对话框打开后才保存的文字']) expect(markdown).not.toContain(excluded)
 
     await resizeWorkspace(application, page, 940, 600)
+    expect(await isDocked()).toBe(false)
     await page.getByTestId('settings-button').click()
     await page.getByTestId('theme-dark').click()
     await page.getByTestId('scale-125').click()
@@ -163,6 +166,17 @@ test('filters one book, exports only the frozen selection and clears selections 
     await mode.click()
     await mode.click()
     await expect(count).toHaveText('已选 0 条')
+    await all.check()
+    await items.first().locator('.highlight-jump').click()
+    await expect(page.getByTestId('highlights-tab')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByTestId('selection-toolbar')).toBeInViewport({ ratio: 1 })
+    await page.getByTestId('reader-contents-button').click()
+    await page.getByTestId('highlights-tab').click()
+    await expect(query).toHaveValue('test')
+    await expect(tag).toHaveValue('证据')
+    await expect(items).toHaveCount(1)
+    await expect(mode).toHaveAttribute('aria-pressed', 'false')
+    await mode.click()
     await all.check()
     await bookTab(page, seeded.otherId).click()
     await expect(page.getByTestId('reader-host')).toContainText('另一本书的摘录')

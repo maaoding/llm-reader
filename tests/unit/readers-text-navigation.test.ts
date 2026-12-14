@@ -83,6 +83,23 @@ describe('ordered TXT paragraph navigation', () => {
     expect(adapter.getSelection()?.quote).toBe('😀乙')
   })
 
+  it('reveals each range inside a long paragraph instead of stopping at the paragraph start', async () => {
+    const { host, adapter } = await setup('灯塔' + '沿岸'.repeat(400) + '灯塔')
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 600))
+    const createRange = document.createRange.bind(document)
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = createRange()
+      range.getClientRects = () => [
+        new DOMRect(0, 300 + range.startOffset - host.scrollTop, 50, 20)
+      ] as unknown as DOMRectList
+      return range
+    })
+    await adapter.goTo('txt:802:804')
+    expect(host.scrollTop).toBe(802)
+    await adapter.goTo('txt:0:2')
+    expect(host.scrollTop).toBe(0)
+  })
+
   it('bounds layout reads during long-book scrolling and handles jumps in both directions', async () => {
     vi.useFakeTimers()
     const { host, paragraphs, onRelocated } = await setup(Array.from({ length: 1024 }, (_, index) => `正文${index}😀`).join('\n\n'))

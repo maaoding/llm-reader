@@ -51,6 +51,46 @@ it('ignores late local search results after a query change or reopen', async () 
   expect((screen.getByTestId('recent-conversation-query') as HTMLInputElement).value).toBe('')
 })
 
+it('preserves neighbours on return using fresh excerpts and both book and conversation IDs', async () => {
+  vi.useFakeTimers()
+  const match = result('同名').matches[0]
+  const matches = ['second', 'new', 'first', 'third'].map((bookId) => ({ ...match, bookId, excerpt: '新片段 ' + bookId }))
+  const searchRecentBookSessions = vi.fn().mockResolvedValue({ matches, hasMore: false })
+  vi.stubGlobal('readerApi', { searchRecentBookSessions })
+  const saved = { id: 'second:同名', query: '片段', top: 60, recentOrder: ['first:同名', 'removed:同名', 'second:同名', 'third:同名'] }
+  render(<RecentConversations disabled={false} onRestore={vi.fn()} resultReturn={{ saved, clear: vi.fn(), remember: vi.fn() }} />)
+  fireEvent.click(screen.getByTestId('library-recent-conversations'))
+  await act(async () => { vi.advanceTimersByTime(0) })
+  const rows = () => screen.getAllByTestId('recent-conversation-result')
+  expect(rows().map((row) => row.querySelector('.recent-conversation-excerpt')?.textContent))
+    .toEqual(['first', 'second', 'third', 'new'].map((bookId) => expect.stringContaining('新片段 ' + bookId)))
+  expect(rows().map((row) => row.classList.contains('is-returned'))).toEqual([false, true, false, false])
+  fireEvent.change(screen.getByTestId('recent-conversation-query'), { target: { value: '新片段' } })
+  await act(async () => { vi.advanceTimersByTime(200) })
+  expect(rows()[0].textContent).toContain('新片段 second')
+  expect(rows().every((row) => !row.classList.contains('is-returned'))).toBe(true)
+})
+
+it('rechecks the saved query once and never marks another conversation after a result disappears', async () => {
+  vi.useFakeTimers()
+  const searchRecentBookSessions = vi.fn().mockResolvedValue(result('另一条结果'))
+  vi.stubGlobal('readerApi', { searchRecentBookSessions })
+  const clear = vi.fn()
+  const saved = { id: 'book:已删除', query: '结果', top: 45, recentOrder: ['book:已删除'] }
+  const props = { disabled: false, onRestore: vi.fn(), resultReturn: { clear, saved, remember: vi.fn() } }
+  const view = render(<RecentConversations {...props} />)
+  const trigger = screen.getByTestId('library-recent-conversations')
+  fireEvent.click(trigger)
+  expect(clear).toHaveBeenCalledOnce()
+  view.rerender(<RecentConversations {...props} resultReturn={{ ...props.resultReturn, saved: null }} />)
+  await act(async () => { vi.advanceTimersByTime(200) })
+  expect(searchRecentBookSessions).toHaveBeenCalledExactlyOnceWith('结果', expect.any(String))
+  expect(screen.getByTestId('recent-conversation-result').classList.contains('is-returned')).toBe(false)
+  fireEvent.keyDown(screen.getByTestId('recent-conversation-query'), { key: 'Escape' })
+  fireEvent.click(trigger)
+  expect((screen.getByTestId('recent-conversation-query') as HTMLInputElement).value).toBe('')
+})
+
 it('removes a stale search result when its saved conversation no longer exists', async () => {
   vi.useFakeTimers()
   const searchRecentBookSessions = vi.fn().mockResolvedValue(result('已经删除的记录'))
@@ -61,7 +101,10 @@ it('removes a stale search result when its saved conversation no longer exists',
   fireEvent.change(screen.getByTestId('recent-conversation-query'), { target: { value: '已经删除' } })
   await act(async () => { vi.advanceTimersByTime(200) })
   await act(async () => { fireEvent.click(screen.getByTestId('recent-conversation-result')) })
-  expect(onRestore).toHaveBeenCalledExactlyOnceWith('book', '已经删除的记录', expect.any(AbortSignal))
+  expect(onRestore).toHaveBeenCalledExactlyOnceWith('book', '已经删除的记录', expect.any(AbortSignal), {
+    hit: { query: '已经删除', field: 'question', excerpt: '已经删除的记录' },
+    position: { query: '已经删除', id: 'book:已经删除的记录', top: 0, recentOrder: ['book:已经删除的记录'] }
+  })
   expect(screen.queryByTestId('recent-conversation-result')).toBeNull()
   expect(screen.getByRole('alert').textContent).toContain('不在最近保留的记录中')
   expect(screen.queryByText('最近保留的对话中没有匹配结果。')).toBeNull()
@@ -85,6 +128,22 @@ it('waits for input method composition to finish before searching recent convers
   await act(async () => { vi.advanceTimersByTime(200) })
   expect(searchRecentBookSessions).toHaveBeenCalledExactlyOnceWith('中文', expect.any(String))
   expect(screen.getByTestId('recent-conversation-result').textContent).toContain('中文')
+})
+
+it('opens a book-title result without a conversation search term', async () => {
+  vi.useFakeTimers()
+  const record = result('书名命中')
+  record.matches[0].matchField = 'book'
+  const onRestore = vi.fn().mockResolvedValue('restored')
+  vi.stubGlobal('readerApi', { searchRecentBookSessions: vi.fn().mockResolvedValue(record) })
+  render(<RecentConversations disabled={false} onRestore={onRestore} />)
+  fireEvent.click(screen.getByTestId('library-recent-conversations'))
+  fireEvent.change(screen.getByTestId('recent-conversation-query'), { target: { value: '书名' } })
+  await act(async () => { vi.advanceTimersByTime(200) })
+  await act(async () => { fireEvent.click(screen.getByTestId('recent-conversation-result')) })
+  expect(onRestore).toHaveBeenCalledExactlyOnceWith('book', '书名命中', expect.any(AbortSignal), {
+    hit: undefined, position: { query: '书名', id: 'book:书名命中', top: 0, recentOrder: ['book:书名命中'] }
+  })
 })
 
 it.each(['escape', 'restored'])('keeps the trigger usable after closing during restore via %s', async (via) => {

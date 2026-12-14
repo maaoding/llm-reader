@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { QuestionBubble } from '../../src/renderer/src/QuestionBubble'
+import { AnswerScroll } from '../../src/renderer/src/AnswerScroll'
+import { createConversationIndex, type ConversationMatches } from '../../src/renderer/src/conversation-search'
 import { copy } from '../../src/shared/copy'
 
 beforeEach(() => vi.stubGlobal('React', React))
@@ -25,10 +27,23 @@ it('shows free questions directly and recognizes exact default prompts in older 
   expect(container.querySelector('details')?.open).toBe(false)
 })
 
-it('opens prompt matches for conversation search and closes them when the search is cleared', () => {
-  const { container, rerender } = render(<QuestionBubble action="context" label="联系上下文" question="Check ABC 和引用" needle="abc" />)
-  expect(container.querySelector('details')?.open).toBe(true)
-  expect(container.querySelector('mark')?.textContent).toBe('ABC')
-  rerender(<QuestionBubble action="context" label="联系上下文" question="Check ABC 和引用" />)
-  expect(container.querySelector('details')?.open).toBe(false)
+it('opens matching prompts and closes only prompts opened by search', async () => {
+  const target = document.createElement('div')
+  const turns = [{ id: 'one', status: 'completed' as const, question: 'Check ABC 和引用' }]
+  const { container } = render(<AnswerScroll className="assistant-scroll" turns={turns} search={{ session: 'single', target }}>
+    <article data-turn-id="one"><QuestionBubble action="context" label="联系上下文" question="Check ABC 和引用" /></article>
+  </AnswerScroll>)
+  const prompt = container.querySelector('details')!
+  const find = (value: string) => fireEvent.change(target.querySelector('input')!, { target: { value } })
+  find('abc')
+  await waitFor(() => expect(prompt.open).toBe(true))
+  const hits = await new Promise<ConversationMatches>((resolve) => createConversationIndex()(container, turns, 'abc', resolve))
+  expect(hits.range(0)?.toString()).toBe('ABC')
+  find('')
+  await waitFor(() => expect(prompt.open).toBe(false))
+  prompt.open = true
+  find('abc')
+  await waitFor(() => expect(target.querySelector('small')?.textContent).toBe('1/1'))
+  find('')
+  expect(prompt.open).toBe(true)
 })

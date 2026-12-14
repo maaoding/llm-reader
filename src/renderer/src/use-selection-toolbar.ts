@@ -73,8 +73,11 @@ export function useSelectionToolbar({ hostRef, surfaceRef, toolbarRef, selection
         const anchorTop = anchor.top - surfaceRect.top
         const anchorBottom = anchor.bottom - surfaceRect.top
         const anchorCenterX = anchor.centerX - surfaceRect.left
-        top = anchorTop - toolbarHeight - 10
-        if (top < 4) top = anchorBottom + 10
+        const above = anchorTop - toolbarHeight - 10
+        const below = anchorBottom + 10
+        // When a large selection spans the viewport, cover the smaller edge.
+        top = above >= 4 || (below + toolbarHeight > surfaceRect.height - 4 &&
+          anchorTop > surfaceRect.height - anchorBottom) ? above : below
         left = anchorCenterX - toolbarWidth / 2
       } else {
         left = (surfaceRect.width - toolbarWidth) / 2
@@ -97,7 +100,11 @@ export function useSelectionToolbar({ hostRef, surfaceRef, toolbarRef, selection
     }
     window.addEventListener('scroll', schedulePosition, true)
     window.addEventListener('resize', schedulePosition)
+    const observer = new ResizeObserver(schedulePosition)
+    observer.observe(surface)
+    observer.observe(toolbar)
     return () => {
+      observer.disconnect()
       if (frame) cancelAnimationFrame(frame)
       window.removeEventListener('scroll', schedulePosition, true)
       window.removeEventListener('resize', schedulePosition)

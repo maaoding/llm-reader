@@ -26,7 +26,7 @@ for (const [theme, width, height, scale] of [['light', 1180, 800, 100], ['dark',
     await writeFile(fixture, await zip.generateAsync({ type: 'nodebuffer' }))
     let application: ElectronApplication | undefined
     try {
-      const launched = await launchReader({ userData: workspace.userData, importPath: fixture })
+      const launched = await launchReader({ userData: workspace.userData, importPath: fixture, fixedDeviceScale: true })
       application = launched.application
       const { page } = launched
       await resizeWorkspace(application, page, width, height)
@@ -42,7 +42,9 @@ for (const [theme, width, height, scale] of [['light', 1180, 800, 100], ['dark',
       await page.getByTestId('toc-item').click()
       await expect.poll(() => page.getByTestId('reader-host').evaluate((host) => [...host.querySelectorAll('iframe')]
         .some((frame) => frame.contentDocument?.getElementById('destination')))).toBe(true)
-      await page.getByTestId('reader-contents-button').click()
+      const contents = page.getByTestId('reader-contents-button')
+      await expect(contents).toHaveAttribute('aria-pressed', String(width >= 1180))
+      if (width >= 1180) await contents.click()
       await expect.poll(() => page.getByTestId('reader-host').evaluate((host) => {
         const container = host.querySelector<HTMLElement>('.epub-container')
         // clientWidth excludes the EPUB's vertical scrollbar; compare outer bounds.

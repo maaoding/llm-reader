@@ -474,7 +474,13 @@ export class TextReaderAdapter implements ReaderAdapter {
     }
 
     this.programmaticScroll = true
-    if (typeof paragraph.element.scrollIntoView === 'function') {
+    // Separate hits in a long paragraph must reveal their own lines. Move only
+    // the reading surface and keep this scroll out of the natural position.
+    const hit = parsed.end > parsed.start ? this.rangeForAnchor(anchor)?.getClientRects?.()[0] : undefined
+    if (hit?.height) {
+      const viewport = this.host.getBoundingClientRect()
+      this.host.scrollTop += hit.top - viewport.top - Math.round(viewport.height / 3)
+    } else if (typeof paragraph.element.scrollIntoView === 'function') {
       paragraph.element.scrollIntoView({ behavior: 'auto', block: 'start' })
     } else {
       this.host.scrollTop = paragraph.element.offsetTop

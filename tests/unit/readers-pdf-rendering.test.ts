@@ -121,6 +121,19 @@ it('rebuilds cleared text when the old render finishes fetching annotations afte
   })
 })
 
+it('does not scroll or highlight after a search is dismissed during PDF rendering', async () => {
+  const { adapter, host } = setup({ deferText: false })
+  await adapter.open(new Uint8Array([1]))
+  host.scrollTop = 77
+  let current = true
+  const jump = adapter.goTo('pdfpos:1:0', () => current)
+  const highlight = adapter.highlight('pdf:1:1:5', () => current)
+  current = false
+  await Promise.all([jump, highlight])
+  expect(host.scrollTop).toBe(77)
+  expect(host.querySelector('.pdf-temporary-highlight')).toBeNull()
+})
+
 it('reuses text anchor positions and rebuilds them against the zoomed text layer', async () => {
   const { adapter, host, finishText } = setup()
   finishText()

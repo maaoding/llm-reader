@@ -3,7 +3,7 @@ import { copy, type UiLanguage } from '@shared/copy'
 import { isPdfImageRegion, type ContextSnapshot, type ReaderSource, type Passage, type WebSearchSource } from '@shared/contracts'
 import { parseMarkdown, type AnswerInline, type MarkdownBlock } from './answer-markdown'
 import { createCitationResolver, withoutIncompleteCitationMarker } from './citations'
-import { MarkedText } from './MarkedText'
+import { MarkedExcerpt, MarkedText } from './MarkedText'
 import { PassagePreview, type NavigatePassage } from './PassagePreview'
 import { WebCitation } from './WebSources'
 
@@ -19,6 +19,11 @@ type CitationContext = {
 const NO_PASSAGES: Passage[] = []
 const NO_WEB_SOURCES: WebSearchSource[] = []
 
+function answerFragment(text: string, highlight: string, readOnly: boolean, key?: number): ReactNode {
+  if (!highlight) return text
+  return readOnly ? <MarkedExcerpt key={key} value={text} needle={highlight} answer /> : <MarkedText key={key} value={text} needle={highlight} />
+}
+
 function TextContent({
   text,
   selection,
@@ -33,7 +38,7 @@ function TextContent({
   const segments = selection.resolve(withoutIncompleteCitationMarker(text))
   return segments.map((segment, index) => {
     if (segment.type === 'text') {
-      return highlight ? <MarkedText key={index} value={segment.text} needle={highlight} /> : segment.text
+      return answerFragment(segment.text, highlight, selection.readOnly, index)
     }
     if (segment.type === 'unverified') {
       return (
@@ -99,11 +104,13 @@ function InlineContent({
   return nodes.map((node, index) => {
     if (node.type === 'text') {
       if (!node.text.includes('[')) {
-        return highlight ? <MarkedText key={index} value={node.text} needle={highlight} /> : node.text
+        return answerFragment(node.text, highlight, selection.readOnly, index)
       }
       return <TextContent text={node.text} selection={selection} onNavigate={onNavigate} highlight={highlight} key={index} />
     }
-    if (node.type === 'code') return <code className="answer-code-inline" key={index}>{node.text}</code>
+    if (node.type === 'code') return <code className="answer-code-inline" key={index}>
+      {answerFragment(node.text, highlight, selection.readOnly)}
+    </code>
     if (node.type === 'strong') {
       return <strong key={index}><InlineContent nodes={node.children} selection={selection} onNavigate={onNavigate} highlight={highlight} /></strong>
     }
@@ -138,7 +145,9 @@ function BlockContent({
   if (block.type === 'code') {
     return (
       <pre className="answer-code-block">
-        <code className={block.language ? `language-${block.language}` : undefined}>{block.text}</code>
+        <code className={block.language ? `language-${block.language}` : undefined}>
+          {answerFragment(block.text, highlight, selection.readOnly)}
+        </code>
       </pre>
     )
   }

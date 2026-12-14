@@ -67,6 +67,28 @@ it('keeps web excerpts lazy and cached while refreshing language, errors and the
   await waitFor(() => expect(open).toHaveBeenLastCalledWith({ bookId: 'second', url: 'https://synthetic.invalid/source' }))
 })
 
+it('waits for archive data before restoring focus and drops a book-scoped return after switching books', () => {
+  const insight: InsightArchiveRecord = { id: 'archive', conversationId: 'conversation', bookId: 'book', selection: null,
+    question: '岛上有什么？', answer: '一座灯塔。', model: 'mock', createdAt: '2026-10-31T00:00:00Z', history: [],
+    book: { id: 'book', title: '岛屿', author: null, format: 'txt' } }
+  const props = { insights: [insight], loading: false, error: '', onRetry: vi.fn(), activeBookId: 'book', pendingDeleteInsightId: null,
+    exporting: false, onOpenInsight: vi.fn(), onRequestDeleteInsight: vi.fn(), onDeleteInsight: vi.fn(), onCancelDeleteInsight: vi.fn(), onExportInsights: vi.fn() }
+  const saved = { id: 'archive', query: '灯塔', scopeBookId: 'book', top: 40 }
+  const resultReturn = { saved, remember: vi.fn(), clear: vi.fn() }
+  const view = render(<InsightsView {...props} resultReturn={resultReturn} loading insights={[]} />)
+  expect(resultReturn.clear).toHaveBeenCalledOnce()
+  view.rerender(<InsightsView {...props} resultReturn={{ ...resultReturn, saved: null }} />)
+  const card = screen.getByTestId('insight-item')
+  expect(card.querySelector('.insight-content')).toBe(document.activeElement)
+  expect(screen.getByTestId('insights-scope-book').getAttribute('aria-pressed')).toBe('true')
+  expect((screen.getByTestId('insights-search-input') as HTMLInputElement).value).toBe('灯塔')
+  view.unmount()
+  render(<InsightsView {...props} activeBookId="other" resultReturn={resultReturn} />)
+  expect(screen.getByTestId('insights-scope-all').getAttribute('aria-pressed')).toBe('true')
+  expect((screen.getByTestId('insights-search-input') as HTMLInputElement).value).toBe('')
+  expect(screen.getByTestId('insight-item').classList.contains('is-returned')).toBe(false)
+})
+
 it('refreshes translated archive citations and search fields while preserving saved answer text', () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const insight: InsightArchiveRecord = { id: 'archive', conversationId: 'conversation', bookId: 'book', selection: null,
