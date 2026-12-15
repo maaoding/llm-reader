@@ -21,6 +21,7 @@ import {
   readingPreferencesEqual
 } from './reading-preferences'
 import {
+  createSearchCheckpoint,
   literalSearchExpression,
   normalizeReaderSearchQuery,
   searchExcerpt,
@@ -276,6 +277,7 @@ async function boundedSectionMatches(
   if (!root) return []
   const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const matches: EpubSectionSearchMatch[] = []
+  const checkpoint = createSearchCheckpoint(yieldSearchWork)
   let nodeCount = 0
   let current = walker.nextNode()
   while (current && isCurrent()) {
@@ -300,7 +302,7 @@ async function boundedSectionMatches(
       match = expression.exec(text)
     }
     nodeCount += 1
-    if (nodeCount % 250 === 0) await yieldSearchWork()
+    if (nodeCount % 250 === 0) await checkpoint()
     current = walker.nextNode()
   }
   return matches

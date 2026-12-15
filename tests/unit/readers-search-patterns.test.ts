@@ -131,6 +131,30 @@ it('stops a long EPUB scan before constructing ranges for later hits', async () 
   expect(sections[0].unload).toHaveBeenCalledOnce()
 })
 
+it('keeps early EPUB cancellation and chapter boundaries without a timer per 250 fast nodes', async () => {
+  const chapter = [...Array<string>(1_000).fill('普通段落'), '末尾目标']
+  const { adapter } = await epubReader([chapter, chapter])
+  vi.mocked(yieldSearchWork).mockClear()
+  vi.spyOn(performance, 'now').mockReturnValue(0)
+  const results = await adapter.search('目标')
+  expect(results.map((hit) => hit.chapterTitle)).toEqual(['章1', '章2'])
+  // One early cancellation point per long section, plus one after unloading each chapter.
+  expect(yieldSearchWork).toHaveBeenCalledTimes(4)
+})
+
+it('discards earlier EPUB hits and unloads the chapter on cancellation in a later slice', async () => {
+  const { adapter, sections } = await epubReader([['目标', ...Array<string>(800).fill('正文'), '目标'], ['目标']])
+  const controller = new AbortController()
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now += 10)
+  vi.mocked(yieldSearchWork).mockClear().mockResolvedValueOnce(undefined).mockImplementationOnce(async () => controller.abort())
+  expect(await adapter.search('目标', controller.signal)).toEqual([])
+  expect(yieldSearchWork).toHaveBeenCalledTimes(2)
+  expect(sections[0].cfiFromRange).toHaveBeenCalledOnce()
+  expect(sections[0].unload).toHaveBeenCalledOnce()
+  expect(sections[1].load).not.toHaveBeenCalled()
+})
+
 it('scans 5,000 fast TXT paragraphs with a single pattern and one early cancellation point', async () => {
   const adapter = await textReader(Array.from({ length: 5_000 }, (_, index) => `普通段落😀 ${index}`))
   vi.spyOn(performance, 'now').mockReturnValue(0)
