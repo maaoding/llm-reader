@@ -135,10 +135,22 @@ it('stops the EPUB match count inside a long chapter before calling find', async
   expect(sections[0].unload).toHaveBeenCalledOnce()
 })
 
-it('constructs one application query pattern for 5,000 TXT paragraphs', async () => {
+it('scans 5,000 fast TXT paragraphs with a single pattern and one early cancellation point', async () => {
   const adapter = await textReader(Array.from({ length: 5_000 }, (_, index) => `普通段落😀 ${index}`))
+  vi.spyOn(performance, 'now').mockReturnValue(0)
   expect(await adapter.search('未出现.+[词]😀')).toEqual([])
+  expect(yieldSearchWork).toHaveBeenCalledOnce()
   expect(literalSearchExpression).toHaveBeenCalledTimes(1)
+})
+
+it('still discards partial TXT results when canceled during a later slow slice', async () => {
+  const adapter = await textReader(['目标', ...Array<string>(1_000).fill('段落'), '目标'])
+  const controller = new AbortController()
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now += 10)
+  vi.mocked(yieldSearchWork).mockResolvedValueOnce(undefined).mockImplementationOnce(async () => controller.abort())
+  expect(await adapter.search('目标', controller.signal)).toEqual([])
+  expect(yieldSearchWork).toHaveBeenCalledTimes(2)
 })
 
 it('maps deep Markdown search results without counting the unused visible-text prefix', async () => {

@@ -57,6 +57,7 @@ const TOC_LIKE_HEADING_RUN_MINIMUM = 4
 // Only reserve space for books well beyond one screen. Markdown tables
 // may have many mapped cells without a corresponding number of lines.
 const LONG_PLAIN_TEXT_BLOCKS = 256
+const SEARCH_SLICE_MS = 4
 const DEFAULT_TXT_PAGE_MARGIN_BLOCK = '48px'
 const DEFAULT_TXT_PAGE_MARGIN_INLINE = 'clamp(28px, 6vw, 72px)'
 const TXT_BOTTOM_READING_TAIL = '35vh'
@@ -426,6 +427,9 @@ export class TextReaderAdapter implements ReaderAdapter {
     if (!isCurrent()) return []
     const results: ReaderSearchResult[] = []
     const expression = literalSearchExpression(query)
+    // Give Cancel an early turn. After that, check the time in batches so
+    // Chromium's nested timer delay doesn't accumulate on short paragraphs.
+    let deadline = 0
     for (let paragraphIndex = 0; paragraphIndex < this.paragraphs.length; paragraphIndex += 1) {
       const paragraph = this.paragraphs[paragraphIndex]
       const searchText = paragraph.markdown?.visibleText ?? paragraph.text
@@ -454,9 +458,10 @@ export class TextReaderAdapter implements ReaderAdapter {
         if (results.length >= READER_SEARCH_RESULT_LIMIT) return results
         match = expression.exec(searchText)
       }
-      if (paragraphIndex > 0 && paragraphIndex % 120 === 0) {
+      if (paragraphIndex > 0 && paragraphIndex % 120 === 0 && performance.now() >= deadline) {
         await yieldSearchWork()
         if (!isCurrent()) return []
+        deadline = performance.now() + SEARCH_SLICE_MS
       }
     }
     return results
