@@ -8,6 +8,7 @@ import { PassagePreview, type NavigatePassage } from './PassagePreview'
 import { WebCitation } from './WebSources'
 
 type CitationContext = {
+  uiLanguage?: UiLanguage
   bookId: string
   resolve: ReturnType<typeof createCitationResolver>
   context?: ContextSnapshot
@@ -175,6 +176,15 @@ function BlockContent({
   )
 }
 
+// The parser produces fresh, plain data on every delta. Compare the complete
+// parsed block, including nested lists and fences, before reusing its subtree.
+const AnswerBlock = memo(BlockContent, (prev, next) =>
+  prev.selection === next.selection &&
+  prev.onNavigate === next.onNavigate &&
+  prev.highlight === next.highlight &&
+  JSON.stringify(prev.block) === JSON.stringify(next.block)
+)
+
 export const AnswerText = memo(function AnswerText({
   text,
   selection,
@@ -184,6 +194,7 @@ export const AnswerText = memo(function AnswerText({
   context,
   bookTitle,
   availableBookIds,
+  uiLanguage,
   documentTarget
 }: {
   text: string
@@ -203,11 +214,15 @@ export const AnswerText = memo(function AnswerText({
   const webSources = context?.webSearch?.sources ?? NO_WEB_SOURCES
   const resolveCitations = useMemo(() => createCitationResolver(passages, webSources), [passages, webSources])
   const navigate = readOnly ? undefined : onNavigate
-  const source: CitationContext = { context, bookTitle, availableBookIds, readOnly, resolve: resolveCitations, documentTarget, bookId: context?.books?.find((book) => !availableBookIds || availableBookIds.includes(book.id))?.id ?? context?.bookId ?? selection?.bookId ?? '' }
+  const source = useMemo<CitationContext>(() => ({
+    context, bookTitle, availableBookIds, readOnly, resolve: resolveCitations, documentTarget, uiLanguage,
+    bookId: context?.books?.find((book) => !availableBookIds || availableBookIds.includes(book.id))?.id ??
+      context?.bookId ?? selection?.bookId ?? ''
+  }), [context, bookTitle, availableBookIds, readOnly, resolveCitations, documentTarget, uiLanguage, selection?.bookId])
   return (
     <div className="answer-text answer-md">
       {blocks.map((block, index) => (
-        <BlockContent block={block} selection={source} onNavigate={navigate} highlight={highlight} key={index} />
+        <AnswerBlock block={block} selection={source} onNavigate={navigate} highlight={highlight} key={index} />
       ))}
     </div>
   )

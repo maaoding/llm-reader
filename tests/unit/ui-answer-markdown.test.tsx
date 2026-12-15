@@ -271,3 +271,42 @@ describe('answer markdown component', () => {
     expect(container.querySelector('.answer-text strong')?.textContent).toBe('重点')
   })
 })
+
+describe('streaming Markdown blocks', () => {
+  it('reuses completed citations and refreshes their actions and sources when props change', () => {
+    const anchor = vi.fn(() => 'txt:80:150')
+    const source = { ...selection, passages: [{ ...selection.passages[0], get anchor() { return anchor() } }] }
+    const first = vi.fn(), second = vi.fn()
+    const prefix = '> **原文** [P2]\n\n'
+    const { rerender } = render(<AnswerText text={prefix + '下'} selection={source} onNavigate={first} />)
+    expect(anchor).toHaveBeenCalled()
+    anchor.mockClear()
+    const text = prefix + '下一段'
+    rerender(<AnswerText text={text} selection={source} onNavigate={first} />)
+    expect(anchor).not.toHaveBeenCalled()
+    expect(screen.getByText('下一段')).toBeTruthy()
+    rerender(<AnswerText text={text} selection={source} onNavigate={second} />)
+    fireEvent.click(screen.getByTestId('citation-valid'))
+    expect(second).toHaveBeenCalledWith('txt:80:150')
+    expect(first).not.toHaveBeenCalled()
+    rerender(<AnswerText text={text} selection={{ ...source, passages: [] }} onNavigate={second} />)
+    expect(screen.queryByTestId('citation-valid')).toBeNull()
+    expect(screen.getByTestId('citation-unverified')).toBeTruthy()
+  })
+
+  it('matches a fresh render at every partial fence, citation, table line and nested list boundary', () => {
+    const { container, rerender } = render(<AnswerText text="" selection={selection} />)
+    let text = ''
+    for (const part of ['## 标题\r', '\n\n- **未', '完** [P', '2]', '\n  - 次级', '\n\n- 新项',
+      '\n\n> 引文', '\n> *强调*', '\n\n```js\n', 'const a = "[P2]"', '\n```', '\n\n|甲|乙|\n', '|---|---|\n|🌙|[P2]|']) {
+      text += part
+      rerender(<AnswerText text={text} selection={selection} />)
+      const fresh = render(<AnswerText text={text} selection={selection} />)
+      expect(container.innerHTML).toBe(fresh.container.innerHTML)
+      fresh.unmount()
+    }
+    rerender(<AnswerText text={"## 替换\n\n新回答"} selection={selection} />)
+    expect(container.querySelector('h2')?.textContent).toBe('替换')
+    expect(container.querySelector('pre')).toBeNull()
+  })
+})
