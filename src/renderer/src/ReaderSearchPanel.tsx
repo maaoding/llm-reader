@@ -1,10 +1,10 @@
-import { Fragment } from 'react'
+import { Fragment, memo } from 'react'
 import { ChevronLeft, ChevronRight, LoaderCircle, Search, SearchX, X } from 'lucide-react'
 import type { SemanticSearchFallbackReason } from '@shared/contracts'
-import { copy, type CopyKey, type UiLanguage } from '@shared/copy'
+import { copy, copyIn, type CopyKey, type UiLanguage } from '@shared/copy'
 import { READER_SEARCH_QUERY_MAX_LENGTH, READER_SEARCH_RESULT_LIMIT, splitSearchExcerpt } from '@shared/reader-search'
 import { EmptyState } from './EmptyState'
-import { readerTitle } from './readers/types'
+import { readerTitle, type ReaderSearchResult } from './readers/types'
 import type { ReaderSearchController } from './use-reader-search'
 
 const fallbackCopy = {
@@ -39,6 +39,27 @@ export function ReaderSearchNavigation({ search, onNavigate }: ResultNavigationP
       onClick={dismissResult}><X size={14} /></button>
   </nav>
 }
+
+// Keep focus, navigation and the latest click handler on the button. Draft edits,
+// scrolling and streamed answers don't change the excerpt or its highlights.
+const ResultPreview = memo(function ResultPreview({ result, query, semantic, language }: {
+  result: ReaderSearchResult
+  query: string
+  semantic: boolean
+  language: UiLanguage
+}) {
+  const location = readerTitle(result.chapterTitleCopy ?? result.chapterTitle, language)
+  const label = semantic && result.chapterTitle && result.chapterTitle !== location
+    ? `${location} · ${result.chapterTitle}` : location || copyIn(language, 'common.currentChapter')
+  return <>
+    <span title={label}>{label}</span>
+    <p title={semantic ? result.excerpt : undefined}>
+      {splitSearchExcerpt(result.excerpt, query).map((segment, index) => (
+        segment.hit ? <mark key={index}>{segment.text}</mark> : <Fragment key={index}>{segment.text}</Fragment>
+      ))}
+    </p>
+  </>
+})
 
 export function ReaderSearchPanel({ search, onNavigate, uiLanguage }: ResultNavigationProps & { uiLanguage: UiLanguage }) {
   const {
@@ -87,21 +108,13 @@ export function ReaderSearchPanel({ search, onNavigate, uiLanguage }: ResultNavi
     {searchState === 'ready' && searchResults.length === 0 && <EmptyState icon={<SearchX size={20} />}
       title={copy('reader.searchNoResultsTitle')} detail={copy(resultMode === 'semantic' ? 'reader.semanticEmptyDetail' : 'reader.searchNoResultsDetail')} />}
     <div className="reader-search-results" data-testid="reader-search-results">
-      {searchResults.map((result, index) => {
-        const location = readerTitle(result.chapterTitleCopy ?? result.chapterTitle, uiLanguage)
-        const label = resultMode === 'semantic' && result.chapterTitle && result.chapterTitle !== location
-          ? `${location} · ${result.chapterTitle}` : location || copy('common.currentChapter')
-        return <button className="reader-search-result" data-testid="reader-search-result" type="button"
+      {searchResults.map((result, index) => (
+        <button className="reader-search-result" data-testid="reader-search-result" type="button"
           aria-current={index === search.activeIndex ? 'true' : undefined} aria-disabled={search.navigating || undefined}
           key={`${result.anchor}-${index}`} onClick={() => onNavigate(index)}>
-          <span title={label}>{label}</span>
-          <p title={resultMode === 'semantic' ? result.excerpt : undefined}>
-            {splitSearchExcerpt(result.excerpt, executedSearchQuery).map((segment, segmentIndex) => (
-              segment.hit ? <mark key={segmentIndex}>{segment.text}</mark> : <Fragment key={segmentIndex}>{segment.text}</Fragment>
-            ))}
-          </p>
+          <ResultPreview result={result} query={executedSearchQuery} semantic={resultMode === 'semantic'} language={uiLanguage} />
         </button>
-      })}
+      ))}
     </div>
   </div>
 }

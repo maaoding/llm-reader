@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react'
+import React from 'react'
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { BookRecord, PreparedDocumentSearch, ReaderApi, SemanticSearchResult } from '../../src/shared/contracts'
 import { readerTitle, type ReaderAdapter, type ReaderSearchResult } from '../../src/renderer/src/readers'
+import { ReaderSearchPanel } from '../../src/renderer/src/ReaderSearchPanel'
 import { useReaderSearch } from '../../src/renderer/src/use-reader-search'
 import { deferred } from './support/deferred'
 
@@ -26,6 +28,39 @@ function setup(format: 'txt' | 'pdf' = 'txt') {
     useReaderSearch({ adapterRef, activeBookRef, visible, settingsVersion }), { initialProps })
   return { ...view, search, searchBookDocument, searchBookSemantically, cancelSemanticSearch, cancelLocalSearch, adapterRef, activeBookRef }
 }
+
+it('reuses unchanged search previews without freezing navigation, query highlighting or language', async () => {
+  const view = setup()
+  const excerpt = vi.fn(() => '甲与乙')
+  view.search.mockResolvedValue([{
+    ...hit('sample'), get excerpt() { return excerpt() },
+    chapterTitleCopy: { key: 'knowledge.pdfPage', page: 7 }
+  }])
+  await act(async () => view.result.current.runSearch('甲'))
+  const previous = vi.fn(), next = vi.fn()
+  const panel = render(<ReaderSearchPanel search={view.result.current} onNavigate={previous} uiLanguage="zh" />)
+  const button = panel.getByTestId('reader-search-result')
+  expect(button.querySelector('mark')?.textContent).toBe('甲')
+  expect(button.textContent).toContain('第 7 页')
+  button.focus()
+  excerpt.mockClear()
+  panel.rerender(<ReaderSearchPanel search={{ ...view.result.current, activeIndex: 0 }} onNavigate={next} uiLanguage="zh" />)
+  expect(excerpt).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(button)
+  expect(button.getAttribute('aria-current')).toBe('true')
+  fireEvent.click(button)
+  expect(next).toHaveBeenCalledExactlyOnceWith(0)
+  expect(previous).not.toHaveBeenCalled()
+  await act(async () => view.result.current.runSearch('乙'))
+  panel.rerender(<ReaderSearchPanel search={view.result.current} onNavigate={next} uiLanguage="zh" />)
+  expect(button.querySelector('mark')?.textContent).toBe('乙')
+  panel.rerender(<ReaderSearchPanel search={view.result.current} onNavigate={next} uiLanguage="en" />)
+  expect(button.textContent).toContain('Page 7')
+  const replacement = { ...hit('sample'), excerpt: '新的乙段落' }
+  panel.rerender(<ReaderSearchPanel search={{ ...view.result.current, searchResults: [replacement] }}
+    onNavigate={next} uiLanguage="en" />)
+  expect(button.textContent).toContain('新的乙段落')
+})
 
 it('steps through the original result order, keeping the last successful position on failure', async () => {
   const view = setup()
