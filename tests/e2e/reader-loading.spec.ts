@@ -135,3 +135,52 @@ for (const outcome of ['success', 'failure'] as const) {
     }
   })
 }
+
+test('reserves scrollbar space for long TXT only and restores the visible passage after switching books', async () => {
+  const workspace = await createE2eWorkspace('reader-txt-gutter-')
+  let application: ElectronApplication | undefined
+  try {
+    const paths = ['河岸长篇.txt', '夜航短篇.txt'].map(name => join(workspace.root, name))
+    await writeFile(paths[0], Array.from({ length: 480 }, (_, i) => '沿岸灯火 🌙 第 ' + i + ' 段。').join('\n\n'))
+    await writeFile(paths[1], '夜色渐深，小船靠岸。')
+    const launched = await launchReader({ userData: workspace.userData, fixedDeviceScale: true })
+    application = launched.application
+    const { page } = launched
+    await expect(page.locator('.workspace-shell')).toHaveAttribute('data-workspace-ready', 'true')
+    await application.evaluate(({ dialog }, files) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: files })) as unknown as typeof dialog.showOpenDialog
+    }, paths)
+    await page.getByTestId('import-book').click()
+    await expect(page.getByTestId('book-import-summary')).toContainText('已导入 2 本')
+    await page.getByTestId('book-import-close').click()
+    const books = await page.evaluate(() => window.readerApi.listBooks())
+    const long = books.find(book => book.title === '河岸长篇')!
+    const short = books.find(book => book.title === '夜航短篇')!
+    const host = page.getByTestId('reader-host')
+    const passage = host.locator('[data-reader-paragraph="360"]')
+    await page.locator('[data-testid="book-item"][data-book-id="' + long.id + '"]').click()
+    await expect(host).toHaveCSS('scrollbar-gutter', 'stable')
+    await expect(host.locator('p')).toHaveCount(480)
+    const anchor = await passage.evaluate(node => {
+      const host = node.closest<HTMLElement>('.reader-host')!
+      host.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))
+      host.scrollTop += node.getBoundingClientRect().top - host.getBoundingClientRect().top
+      const start = node.getAttribute('data-reader-start')
+      return 'txt:' + start + ':' + start
+    })
+    await expect.poll(() => page.evaluate(async id => (await window.readerApi.listBooks()).find(book => book.id === id)?.lastLocator, long.id)).toBe(anchor)
+    await showLibrary(page)
+    await page.locator('[data-testid="book-item"][data-book-id="' + short.id + '"]').click()
+    await expect(host).toContainText('小船靠岸')
+    await expect(host).toHaveCSS('scrollbar-gutter', 'auto')
+    expect(await host.evaluate(node => node instanceof HTMLElement && node.clientWidth === node.offsetWidth)).toBe(true)
+    await page.locator('[data-testid="book-tab"][data-book-id="' + long.id + '"]').click()
+    await expect(host).toHaveCSS('scrollbar-gutter', 'stable')
+    await expect(passage).toBeInViewport()
+    await expect(passage).toContainText('第 360 段')
+    await expect.poll(() => passage.evaluate(node => Math.round(node.getBoundingClientRect().top -
+      node.closest('.reader-host')!.getBoundingClientRect().top))).toBe(32)
+  } finally {
+    await cleanupE2eWorkspace(application, workspace.root)
+  }
+})

@@ -181,3 +181,15 @@ describe('ordered TXT paragraph navigation', () => {
     await expect(adapter.goTo('txt:3:3')).rejects.toThrow(copy('reader.txtInvalidAnchor'))
   })
 })
+
+it('limits the gutter hint to long plain documents and clears it across mode changes', async () => {
+  const { host, adapter } = await setup('段落。\n\n'.repeat(256))
+  const marked = () => host.querySelector('article')?.hasAttribute('data-long-text')
+  expect(marked()).toBe(true)
+  await adapter.setTextMode('markdown')
+  expect(marked()).toBe(false)
+  await adapter.setTextMode('plain')
+  expect(marked()).toBe(true)
+  await adapter.open(new TextEncoder().encode('短文'))
+  expect(marked()).toBe(false)
+})

@@ -1574,6 +1574,11 @@ button:disabled {
   user-select: text;
 }
 
+/* Lay out long TXT books at their final width on the first pass. */
+.reader-host:has(> .reader-document--txt[data-long-text]) {
+  scrollbar-gutter: stable;
+}
+
 .reader-host:focus-visible,
 .reader-host > .epub-container:focus-visible {
   outline: 2px solid var(--focus-ring);

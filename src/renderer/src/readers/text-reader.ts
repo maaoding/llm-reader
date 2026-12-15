@@ -54,6 +54,9 @@ const GENERIC_FRONT_MATTER_TITLE_PATTERNS = [
 ]
 const TOC_LIKE_HEADING_GAP = 256
 const TOC_LIKE_HEADING_RUN_MINIMUM = 4
+// Only reserve space for books well beyond one screen. Markdown tables
+// may have many mapped cells without a corresponding number of lines.
+const LONG_PLAIN_TEXT_BLOCKS = 256
 const DEFAULT_TXT_PAGE_MARGIN_BLOCK = '48px'
 const DEFAULT_TXT_PAGE_MARGIN_INLINE = 'clamp(28px, 6vw, 72px)'
 const TXT_BOTTOM_READING_TAIL = '35vh'
@@ -294,6 +297,7 @@ export class TextReaderAdapter implements ReaderAdapter {
     const root = this.document.createElement('article')
     root.className = 'reader-document reader-document--txt'
     root.dataset.textRendering = markdown ? 'markdown' : 'plain'
+    if (!markdown && parsedParagraphs.length >= LONG_PLAIN_TEXT_BLOCKS) root.dataset.longText = 'true'
     root.tabIndex = 0
     root.style.boxSizing = 'border-box'
     root.style.margin = '0 auto'
