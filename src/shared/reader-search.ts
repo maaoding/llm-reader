@@ -77,6 +77,17 @@ export function splitSearchExcerpt(excerpt: string, query: string): SearchExcerp
   return segments.length > 0 ? segments : [{ text: excerpt, hit: false }]
 }
 
+// Check once per batch. Let Cancel run early, then give each slice 4 ms
+// of actual scan time, excluding time spent waiting for the next event loop turn.
+export function createSearchCheckpoint(yieldWork: () => Promise<void>): () => Promise<void> {
+  let deadline = 0
+  return async () => {
+    if (performance.now() < deadline) return
+    await yieldWork()
+    deadline = performance.now() + 4
+  }
+}
+
 export async function yieldSearchWork(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 }

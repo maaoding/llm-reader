@@ -143,6 +143,15 @@ it('scans 5,000 fast TXT paragraphs with a single pattern and one early cancella
   expect(literalSearchExpression).toHaveBeenCalledTimes(1)
 })
 
+it('scans cached PDF pages without queuing a timer for every 20 pages', async () => {
+  const adapter = await pdfReader([...Array<string>(120).fill('普通页面'), '末页目标'])
+  await adapter.search('预热')
+  vi.mocked(yieldSearchWork).mockClear()
+  vi.spyOn(performance, 'now').mockReturnValue(0)
+  expect(await adapter.search('目标')).toMatchObject([{ anchor: 'pdf:121:2:4', excerpt: '末页目标' }])
+  expect(yieldSearchWork).toHaveBeenCalledOnce()
+})
+
 it('still discards partial TXT results when canceled during a later slow slice', async () => {
   const adapter = await textReader(['目标', ...Array<string>(1_000).fill('段落'), '目标'])
   const controller = new AbortController()

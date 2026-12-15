@@ -16,6 +16,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { buildBoundedPassages, codePointLength, type ContextBlock } from './context'
 import { PdfTextLayerIndex } from './pdf-dom-text'
 import {
+  createSearchCheckpoint,
   literalSearchExpression,
   normalizeReaderSearchQuery,
   searchExcerpt,
@@ -434,6 +435,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     const isCurrent = () => revision === this.searchRevision && !signal?.aborted
     const results: ReaderSearchResult[] = []
     const expression = literalSearchExpression(normalized)
+    const checkpoint = createSearchCheckpoint(yieldSearchWork)
     let hasText = false
     for (const page of this.pages) {
       if (!isCurrent()) return []
@@ -470,7 +472,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
           match = expression.exec(text)
         }
       }
-      if (page.pageNumber % 20 === 0) await yieldSearchWork()
+      if (page.pageNumber % 20 === 0) await checkpoint()
     }
     if (!isCurrent()) return []
     if (!hasText) throw new Error(copy('reader.pdfSearchUnavailable'))

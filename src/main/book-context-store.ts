@@ -1,5 +1,6 @@
 import type { BookAnalysisFailure, BookAnalysisProgress, BookAnalysisState, BookDocumentState, DocumentDiagnostic, DocumentSection, NormalizedDocument, Passage } from '@shared/contracts'
 import { randomUUID } from 'node:crypto'
+import { setImmediate as yieldToMain } from 'node:timers/promises'
 import type { SectionNote } from '@shared/book-context'
 import { characters } from '@shared/book-context'
 import { AppDatabase } from './database'
@@ -9,7 +10,7 @@ import { copy } from '@shared/copy'
 import { AppError } from './errors'
 import { z } from 'zod'
 import type { PreparedDocumentSearch } from '@shared/contracts'
-import { literalSearchExpression, normalizeReaderSearchQuery, READER_SEARCH_RESULT_LIMIT, searchExcerpt, yieldSearchWork } from '@shared/reader-search'
+import { createSearchCheckpoint, literalSearchExpression, normalizeReaderSearchQuery, READER_SEARCH_RESULT_LIMIT, searchExcerpt } from '@shared/reader-search'
 
 const notesCursorSchema = z.object({ bookId: z.string(), chapterId: z.string(), revision: z.string(), ordinal: z.number().int().nonnegative() }).strict()
 export const MAX_PASSAGE_LOOKUP = 100
@@ -134,6 +135,7 @@ export class BookContextStore implements BookRetriever {
     if (!document) return unavailable
     const results: PreparedDocumentSearch['results'] = []
     const expression = literalSearchExpression(query)
+    const checkpoint = createSearchCheckpoint(yieldToMain)
     let visited = 0
     for (const unit of [...document.units].sort((a, b) => a.order - b.order)) {
       if (!unit.searchable) continue
@@ -145,7 +147,7 @@ export class BookContextStore implements BookRetriever {
       }
       if (results.length >= READER_SEARCH_RESULT_LIMIT) break
       if (++visited % 16 === 0) {
-        await yieldSearchWork()
+        await checkpoint()
         if (signal?.aborted) return unavailable
       }
     }

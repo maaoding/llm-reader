@@ -35,6 +35,19 @@ it('discards an interrupted OCR scan at a yield without affecting a later query'
   expect((await store.searchDocument(bookId, '目标')).results).toHaveLength(40)
 })
 
+it.each(['rebuild', 'delete'])('rejects matches if a prepared document changes during a scan (%s)', async (action) => {
+  const { store, database, bookId } = prepared(Array.from({ length: 40 }, (_, index) => '页内目标 ' + index))
+  const pending = store.searchDocument(bookId, '目标')
+  if (action === 'delete') database.deleteBook(bookId)
+  else {
+    store.prepare(bookId, randomUUID(), 'replacement')
+    store.cacheDocument(bookId, normalizeOcrPages(['新目标']), 1)
+    database.connection.prepare("UPDATE book_documents SET status = 'ready' WHERE book_id = ?").run(bookId)
+  }
+  expect(await pending).toEqual({ available: false, results: [] })
+  if (action === 'rebuild') expect((await store.searchDocument(bookId, '目标')).results).toMatchObject([{ excerpt: '新目标' }])
+})
+
 it('bounds results and rejects missing, incomplete or outdated prepared text', async () => {
   const { store, database, bookId } = prepared(['测试 '.repeat(250)])
   expect((await store.searchDocument(bookId, '测试')).results).toHaveLength(200)
