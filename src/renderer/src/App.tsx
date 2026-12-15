@@ -817,7 +817,8 @@ export default function App(): ReactNode {
     else selectLeftView(view)
   }, [leftPanelOpen, leftView, openSearchView, selectLeftView])
 
-  useEffect(() => {
+  // 正文首次可见时，快捷键就要使用当前页面和就绪状态。
+  useLayoutEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (isHighlightEditorOpen() || event.isComposing || event.defaultPrevented) return
       if (isFindShortcut(event)) {

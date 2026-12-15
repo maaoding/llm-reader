@@ -302,8 +302,23 @@ test('keeps Ctrl+F in the current workspace or recent conversations popover', as
     application = launched.application
     const { page } = launched
     await showLibrary(page)
+    // Dispatch in the first ready DOM update, before a Playwright round trip
+    // can hide a stale shortcut handler left over from the loading state.
+    await page.locator('.reader-surface').evaluate((surface) => {
+      const observer = new MutationObserver(() => {
+        if (!surface.classList.contains('is-ready')) return
+        observer.disconnect()
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'f', ctrlKey: true, bubbles: true, cancelable: true
+        }))
+      })
+      observer.observe(surface, { attributes: true, attributeFilter: ['class'] })
+    })
     await page.getByTestId('book-item').first().click()
     await expect(page.locator('.reader-document--txt')).toBeVisible()
+    await expect(page.getByTestId('reader-search-input')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('reader-search-input')).toBeHidden()
     for (const profile of searchProfiles) {
       await setSearchProfile(application, page, profile)
       const checkFocus = async (view: string, testId: string) => {
