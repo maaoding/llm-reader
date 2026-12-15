@@ -324,10 +324,21 @@ test('keeps two global destinations and resumes the most recently opened book fr
     await expect(resume).toContainText('继续阅读《先读的书》')
     await expect(resume).toContainText(/已读 \d+%/u)
 
+    await page.keyboard.press('Control+f')
+    const search = page.getByTestId('library-search')
+    await expect(search).toBeFocused()
+    await search.fill('后读')
+    await expect(page.getByTestId('book-item')).toHaveCount(1)
+    await expect(resume).toContainText('继续阅读《先读的书》')
     await page.getByTestId('book-item').filter({ hasText: '后读的书' }).click()
     await expect(page.locator('.workspace-book-title h1')).toHaveText('后读的书')
     await page.getByTestId('nav-library').click()
+    await expect(search).toHaveValue('后读')
+    await expect(page.getByTestId('book-item')).toHaveCount(1)
     await expect(resume).toContainText('继续阅读《后读的书》')
+    await search.clear()
+    await expect(page.getByTestId('book-item')).toHaveCount(2)
+    await expect(page.getByTestId('book-item').first()).toContainText('后读的书')
 
     // 继续阅读直接回到阅读页并恢复本书内容，不再中转概览页。
     await page.getByTestId('library-resume-open').click()

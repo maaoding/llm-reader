@@ -89,6 +89,7 @@ import { useBookAnalysis } from './use-book-analysis'
 import { isSelectPickerOpen, useDialogFocus } from './use-dialog-focus'
 import { BookCoverCache } from './book-cover-cache'
 import { LibraryBookGrid } from './LibraryBookGrid'
+import { useLibraryBooks } from './use-library-books'
 import InsightsView from './InsightsView'
 import WorkbenchesView, { ArchiveViewSwitch } from './WorkbenchesView'
 import { useWorkbenches } from './use-workbenches'
@@ -1596,27 +1597,7 @@ export default function App(): ReactNode {
     else if (tab?.scope === 'book') openPreparation(tab.bookId, trigger)
   }
   const preparationBook = books.find((book) => book.id === preparationBookId)
-  const sortedBooks = useMemo(() => [...books].sort(
-    (a, b) => (b.lastOpenedAt ?? b.importedAt).localeCompare(a.lastOpenedAt ?? a.importedAt)
-  ), [books])
-  const filteredBooks = useMemo(() => {
-    const query = libraryQuery.trim().toLocaleLowerCase()
-    if (!query) return sortedBooks
-    return sortedBooks.filter((book) => (
-      book.title.toLocaleLowerCase().includes(query) || book.author?.toLocaleLowerCase().includes(query)
-    ))
-  }, [sortedBooks, libraryQuery])
-  const resumeBook = useMemo(() => {
-    let latest: BookRecord | null = null
-    let latestOpenedAt = ''
-    for (const book of books) {
-      const openedAt = book.lastOpenedAt
-      if (!openedAt || openedAt <= latestOpenedAt) continue
-      latest = book
-      latestOpenedAt = openedAt
-    }
-    return latest
-  }, [books])
+  const { filteredBooks, resumeBook } = useLibraryBooks(books, libraryQuery, page === 'library')
   // 标签需要记住每本书上次停在哪一页，而 page 的变更分散在多个回调里；
   // 按 React 官方推荐的渲染期派生写法同步，避免 effect 里的额外渲染级联。
   const activeTabPage = bookTabPage(page)
