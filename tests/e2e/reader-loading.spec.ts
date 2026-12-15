@@ -136,7 +136,7 @@ for (const outcome of ['success', 'failure'] as const) {
   })
 }
 
-test('reserves scrollbar space for long TXT only and restores the visible passage after switching books', async () => {
+test('reserves scrollbar space for long TXT only, skips reduced-motion transitions and restores the visible passage', async () => {
   const workspace = await createE2eWorkspace('reader-txt-gutter-')
   let application: ElectronApplication | undefined
   try {
@@ -169,6 +169,20 @@ test('reserves scrollbar space for long TXT only and restores the visible passag
       return 'txt:' + start + ':' + start
     })
     await expect.poll(() => page.evaluate(async id => (await window.readerApi.listBooks()).find(book => book.id === id)?.lastLocator, long.id)).toBe(anchor)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const transitions = await host.locator('article').evaluateHandle((article) => {
+      const started = { count: 0 }
+      article.addEventListener('transitionrun', () => { started.count++ })
+      return started
+    })
+    await showLibrary(page)
+    await expect(host).toBeHidden()
+    await page.getByTestId('book-tab').click()
+    await expect(host).toBeVisible()
+    await expect(passage).toBeInViewport()
+    expect((await transitions.jsonValue()).count).toBe(0)
+    await transitions.dispose()
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await showLibrary(page)
     await page.locator('[data-testid="book-item"][data-book-id="' + short.id + '"]').click()
     await expect(host).toContainText('小船靠岸')

@@ -4788,7 +4788,8 @@ button.citation-valid:hover {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* 非零时长会让每个正文节点在切换页面时过渡继承的 visibility。 */
+    transition: none !important;
   }
 }
 
