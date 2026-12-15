@@ -1,4 +1,4 @@
-import { showLibrary, enterReading, resizeWorkspace } from './support/workspace'
+import { showLibrary, enterReading, resizeWorkspace, setSearchProfile } from './support/workspace'
 import {
   expect,
   test,
@@ -12,6 +12,60 @@ import { createCoveredEpubFixture } from './fixtures/covered-epub'
 import { cleanupE2eWorkspace, createE2eWorkspace, launchReader, restartReader } from './support/electron-app'
 
 for (const [theme, width, height, scale] of [['light', 1180, 800, 100], ['dark', 940, 600, 125]] as const) {
+  test(`keyboard navigation keeps progress and focus with the new chapter (${theme})`, async () => {
+    const workspace = await createE2eWorkspace('llm-reader-toc-keyboard-')
+    let application: ElectronApplication | undefined
+    try {
+      const fixture = join(workspace.root, '河岸札记.txt')
+      const chapter = '拐过石桥，河水从树影深处缓缓地流来。远岸的白帆渐渐接近码头。\n\n'.repeat(48)
+      await writeFile(fixture, ['第1章 归航', '第2章 入港', '第3章 上岸'].map(title => title + '\n\n' + chapter).join(''))
+      const launched = await launchReader({ userData: workspace.userData, importPath: fixture, fixedDeviceScale: true })
+      application = launched.application
+      const { page } = launched
+      const compact = width === 940
+      await page.emulateMedia({ reducedMotion: compact ? 'reduce' : 'no-preference' })
+      await expect(page.getByTestId('book-item')).toBeVisible()
+      await setSearchProfile(application, page, [theme, width, height, scale])
+      await page.getByTestId('book-item').click()
+      const host = page.getByTestId('reader-host')
+      await host.locator('article').focus()
+      await page.keyboard.press('PageDown')
+      const position = page.getByTestId('workspace-reading-position')
+      const fill = page.getByTestId('workspace-reading-progress').locator('i')
+      await expect.poll(() => fill.evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(10)
+
+      const toggle = page.getByTestId('reader-contents-button')
+      await toggle.click()
+      const items = page.getByTestId('toc-item')
+      await expect(items).toHaveCount(3)
+      await expect(items.first()).toHaveAttribute('aria-current', 'true')
+      await expect(items.first()).toHaveCSS('transform', 'none')
+      if (compact) expect(await items.first().evaluate(node => getComputedStyle(node, '::before').animationName)).toBe('none')
+      await items.first().focus()
+      await page.keyboard.press('Tab')
+      await expect(items.nth(1)).toBeFocused()
+      await expect(items.nth(1)).toHaveCSS('outline-style', 'solid')
+      await expect(position.locator('strong')).not.toHaveText('0%')
+      await page.keyboard.press('Enter')
+      await expect(position.locator('span')).toHaveText('第2章 入港')
+      await expect(position.locator('strong')).toHaveText('0%')
+      // Check immediately. A retry would hide a stale fill that animates from the previous chapter.
+      expect(await fill.evaluate(node => node.getBoundingClientRect().width)).toBe(0)
+      await expect(fill).toHaveCSS('transition-property', 'none')
+      await expect(items.nth(1)).toHaveAttribute('aria-current', 'true')
+      await expect(toggle).toHaveAttribute('aria-pressed', String(!compact))
+      await expect(compact ? host : items.nth(1)).toBeFocused()
+      if (compact) {
+        const chapterStart = await host.evaluate(node => node.scrollTop)
+        await page.keyboard.press('PageDown')
+        await expect.poll(() => host.evaluate(node => node.scrollTop)).toBeGreaterThan(chapterStart)
+        await expect(position.locator('strong')).not.toHaveText('0%')
+      }
+    } finally {
+      await cleanupE2eWorkspace(application, workspace.root)
+    }
+  })
+
   test(`keeps a chapter visible when closing its TOC immediately after leaving a cover (${theme})`, async () => {
     const workspace = await createE2eWorkspace('llm-reader-cover-toc-resize-')
     const fixture = join(workspace.root, 'cover-navigation.epub')

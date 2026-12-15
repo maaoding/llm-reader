@@ -15,6 +15,7 @@ import { useSelectionToolbar } from './use-selection-toolbar'
 import { useProviderConnection, providerStatusLabel } from './use-provider-connection'
 import { useConversationRequests } from './use-conversation-requests'
 import { useReaderSearch } from './use-reader-search'
+import { ReaderContents } from './ReaderContents'
 import { useReaderDrawer } from './use-reader-drawer'
 import { focusSearchInput, isFindShortcut } from './search-shortcuts'
 import { ReaderSearchNavigation, ReaderSearchPanel } from './ReaderSearchPanel'
@@ -37,8 +38,6 @@ import {
   BookOpen,
   Bookmark,
   Check,
-  ChevronDown,
-  ChevronRight,
   FileText,
   Import,
   Info,
@@ -59,7 +58,6 @@ import {
   X
 } from 'lucide-react'
 import {
-  type CSSProperties,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -131,10 +129,6 @@ interface PendingSelectionAction {
   source: ReaderSource
   action: LlmAction
   question: string
-}
-
-function tocHrefMatchesCurrent(itemHref: string, currentHref: string | null): boolean {
-  return Boolean(currentHref && itemHref.trim() === currentHref.trim())
 }
 
 function createId(): string {
@@ -790,14 +784,16 @@ export default function App(): ReactNode {
     onError: pushToast
   })
   const fullscreenReading = fullscreen && page === 'reading' && Boolean(activeBook)
-  useLayoutEffect(() => {
-    if (!fullscreenReading) return
+  const focusReadingArea = useCallback(() => {
     const host = hostRef.current
     const readingArea = ocrReadingOpen
       ? readerSurfaceRef.current?.querySelector<HTMLElement>('.ocr-reading-text')
       : host?.querySelector<HTMLElement>('.epub-container') ?? host
     readingArea?.focus({ preventScroll: true })
-  }, [fullscreenReading, ocrReadingOpen])
+  }, [ocrReadingOpen])
+  useLayoutEffect(() => {
+    if (fullscreenReading) focusReadingArea()
+  }, [fullscreenReading, focusReadingArea])
 
   const openSearchView = useCallback((): void => {
     if (!activeBookRef.current || !adapterRef.current) return
@@ -1167,15 +1163,29 @@ export default function App(): ReactNode {
     focusConversationTab(tabId)
     setPage('conversation')
   }, [books, conversationTabsRef, focusConversationTab, openBook, pushToast])
-  const navigateToToc = useCallback(async (href: string, chapterTitle: string | ReaderTitleCopy): Promise<void> => {
+  const toggleTocItem = useCallback((id: string) => {
+    setCollapsedTocItems(current => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+  const navigateToToc = useCallback(async (item: ReaderTocItem, trigger: HTMLButtonElement): Promise<void> => {
     const adapter = adapterRef.current
     if (!adapter) return
+    const viewRevision = leftViewRevisionRef.current
+    const { href } = item
+    const chapterTitle = item.labelCopy ?? item.label
     try {
       dismissResult()
       clearNavigationHighlight()
       await adapter.goTo(href)
       if (adapterRef.current !== adapter) return
-      if (compactWindow) setLeftPanelOpen(false)
+      if (compactWindow && leftViewRevisionRef.current === viewRevision) {
+        if (document.activeElement === trigger) focusReadingArea()
+        setLeftPanelOpen(false)
+      }
       if (chapterTitle) {
         chapterTitleOverrideRef.current = chapterTitle
         setCurrentChapterLabel(chapterTitle)
@@ -1185,7 +1195,7 @@ export default function App(): ReactNode {
     } catch (error) {
       pushToast(readableError(error, copy('reader.navigateChapterFailed')), 'error')
     }
-  }, [clearNavigationHighlight, compactWindow, dismissResult, pushToast])
+  }, [clearNavigationHighlight, compactWindow, dismissResult, focusReadingArea, pushToast])
 
   const returnToReading = useCallback(async (): Promise<void> => {
     const target = naturalPositionRef.current.locator
@@ -1594,21 +1604,6 @@ export default function App(): ReactNode {
     }
     return latest
   }, [books])
-  const visibleToc = useMemo(() => {
-    const ancestorIds: string[] = []
-    return toc.map((item, index) => {
-      const label = readerTitle(item.labelCopy ?? item.label, uiLanguage)
-      ancestorIds.length = item.depth
-      const hidden = ancestorIds.some((id) => collapsedTocItems.has(id))
-      const hasChildren = index + 1 < toc.length && toc[index + 1].depth > item.depth
-      const isCurrent = currentChapterHref
-        ? tocHrefMatchesCurrent(item.href, currentChapterHref)
-        : Boolean(currentChapterTitle) && label === currentChapterTitle
-      ancestorIds[item.depth] = item.id
-      return { item, label, index, hidden, hasChildren, isCurrent }
-    }).filter((entry) => !entry.hidden)
-  }, [collapsedTocItems, currentChapterHref, currentChapterTitle, toc, uiLanguage])
-
   // 标签需要记住每本书上次停在哪一页，而 page 的变更分散在多个回调里；
   // 按 React 官方推荐的渲染期派生写法同步，避免 effect 里的额外渲染级联。
   const activeTabPage = bookTabPage(page)
@@ -1747,7 +1742,22 @@ export default function App(): ReactNode {
       </div>}
       </div>
       {activeBook && !['library', 'archives'].includes(page) && <header className="workspace-bookbar">
-        <div className="workspace-book-title"><span className="format-chip">{activeBook.sourceFormat.toUpperCase()}</span><div className="workspace-book-identity"><h1 title={activeBook.title}>{activeBook.title}</h1>{page === 'reading' && <div className="workspace-reading-position reader-heading" data-testid="workspace-reading-position" aria-label={copy('reader.progressAria', { percent: Math.round(currentChapterProgress * 100) })}><span title={currentChapterTitle}>{currentChapterTitle || copy('common.currentChapter')}</span><strong>{Math.round(currentChapterProgress * 100)}%</strong><div className="workspace-reading-progress" data-testid="workspace-reading-progress" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, currentChapterProgress * 100))}%` }} /></div></div>}</div></div>
+        <div className="workspace-book-title">
+          <span className="format-chip">{activeBook.sourceFormat.toUpperCase()}</span>
+          <div className="workspace-book-identity">
+            <h1 title={activeBook.title}>{activeBook.title}</h1>
+            {page === 'reading' && (
+              <div className="workspace-reading-position reader-heading" data-testid="workspace-reading-position"
+                aria-label={copy('reader.progressAria', { percent: Math.round(currentChapterProgress * 100) })}>
+                <span title={currentChapterTitle}>{currentChapterTitle || copy('common.currentChapter')}</span>
+                <strong>{Math.round(currentChapterProgress * 100)}%</strong>
+                <div className="workspace-reading-progress" data-testid="workspace-reading-progress" aria-hidden="true">
+                  <i style={{ transform: 'scaleX(' + Math.max(0, Math.min(1, currentChapterProgress)) + ')' }} />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
         <nav aria-label={copy('workspace.tabs')}>{(['reading', 'notes', 'conversation'] as const).map((item) => <button type="button" key={item} data-testid={'workspace-tab-' + item} aria-current={page === item ? 'page' : undefined} onClick={() => setPage(item)}>{copy(('workspace.' + item) as 'workspace.reading' | 'workspace.notes' | 'workspace.conversation')}</button>)}</nav>
         <div className="workspace-book-actions">
           <button className="secondary-button" type="button" data-testid="workspace-prepare" onClick={(event) => openPreparation(activeBook.id, event.currentTarget)}>{copy('workspace.prepare')}</button>
@@ -1827,30 +1837,8 @@ export default function App(): ReactNode {
               {bookState === 'ready' && toc.length === 0 && (
                 <EmptyState icon={<SearchX size={20} />} title={copy('library.tocEmptyTitle')} detail={copy('library.tocEmptyDetail')} />
               )}
-              {visibleToc.map(({ item, label, index, hasChildren, isCurrent }) => (
-                <div className="toc-row" style={{ '--toc-depth': Math.min(item.depth, 3) } as CSSProperties} key={`${item.id}-${index}`}>
-                  <button className={`toc-item ${isCurrent ? 'is-current' : ''}`} data-testid="toc-item" data-current={isCurrent ? 'true' : undefined} aria-current={isCurrent ? 'true' : undefined} data-toc-id={item.id} type="button" onClick={() => void navigateToToc(item.href, item.labelCopy ?? item.label)} title={label}>
-                    <span>{label}</span>
-                  </button>
-                  {hasChildren && (
-                    <button
-                      className="toc-disclosure"
-                      data-testid="toc-disclosure"
-                      type="button"
-                      aria-label={copy(collapsedTocItems.has(item.id) ? 'library.tocExpandAria' : 'library.tocCollapseAria', { title: label })}
-                      aria-expanded={!collapsedTocItems.has(item.id)}
-                      onClick={() => setCollapsedTocItems((current) => {
-                        const next = new Set(current)
-                        if (next.has(item.id)) next.delete(item.id)
-                        else next.add(item.id)
-                        return next
-                      })}
-                    >
-                      {collapsedTocItems.has(item.id) ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                    </button>
-                  )}
-                </div>
-              ))}
+              <ReaderContents items={toc} collapsed={collapsedTocItems} currentHref={currentChapterHref}
+                currentTitle={currentChapterTitle} language={uiLanguage} onNavigate={navigateToToc} onToggle={toggleTocItem} />
             </div>
           )}
 

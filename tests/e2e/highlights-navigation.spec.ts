@@ -83,7 +83,14 @@ test('saves TXT sentence highlights, keeps the tab on one line, restores the nat
     await expect
       .poll(async () => Number.parseInt((await page.locator('.reader-heading').locator('strong').textContent()) ?? '0', 10))
       .toBeLessThan(100)
-    expect(await page.getByTestId('workspace-reading-progress').locator('i').evaluate((element) => Number.parseFloat((element as HTMLElement).style.width))).toBeGreaterThan(0)
+    const progress = await page.getByTestId('workspace-reading-position').evaluate(node => {
+      const track = node.querySelector('[data-testid="workspace-reading-progress"]')!
+      return {
+        label: Number.parseInt(node.querySelector('strong')!.textContent!, 10),
+        fill: Math.round(100 * track.querySelector('i')!.getBoundingClientRect().width / track.getBoundingClientRect().width)
+      }
+    })
+    expect(progress.fill).toBe(progress.label)
 
     await page.getByTestId('reader-contents-button').click()
     await page.locator('[data-testid="toc-item"][data-current="true"]').click()
