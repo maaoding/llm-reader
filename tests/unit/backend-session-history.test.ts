@@ -72,6 +72,28 @@ it('searches retained questions, answers and identical book titles as literal te
   } finally { database.close(); rmSync(root, { recursive: true, force: true }) }
 })
 
+it('keeps the latest literal hit and code point excerpt for both Chinese and mixed case queries', async () => {
+  const database = new AppDatabase(':memory:')
+  try {
+    const bookId = addBook(database)
+    const prefix = 'A😀'.repeat(15_000)
+    const suffix = '远方'.repeat(30)
+    const needle = '回程「灯塔」_%'
+    database.upsertBookSession({ ...session(bookId, 1), turns: [
+      finishedTurn(needle, '旧回答'),
+      finishedTurn('最后一章', prefix + needle + suffix + '甲aBc乙')
+    ] })
+    const result = await database.searchRecentBookSessions(needle)
+    expect(result.matches).toMatchObject([{
+      matchField: 'answer', excerpt: '…' + 'A😀'.repeat(14) + needle + '远方'.repeat(24) + '…'
+    }])
+    const mixed = await database.searchRecentBookSessions('甲AbC乙')
+    expect(mixed.matches).toMatchObject([{ matchField: 'answer', excerpt: '…' + '远方'.repeat(14) + '甲aBc乙' }])
+    expect((await database.searchRecentBookSessions('最后一章')).matches[0].matchField).toBe('question')
+    expect((await database.searchRecentBookSessions('不存在')).matches).toEqual([])
+  } finally { database.close() }
+})
+
 it('cancels an in-progress history scan and rechecks hits when a book is removed between batches', async () => {
   const database = new AppDatabase(':memory:')
   try {

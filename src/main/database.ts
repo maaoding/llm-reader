@@ -1016,13 +1016,17 @@ export class AppDatabase {
     if (signal?.aborted) return { matches: [], hasMore: false }
     // Keep each turn in SQLite's binary JSON representation while inspecting both
     // fields. instr() treats brackets, percent signs and other punctuation literally.
+    // SQLite's built-in lower() changes ASCII letters only. Skip copying and
+    // folding long answers when none of those letters can occur in a match.
+    // Only the fixed function name varies. The search text stays bound.
+    const fold = /[A-Za-z]/u.test(query) ? 'lower' : ''
     const search = this.connection.prepare(`
       WITH candidate AS MATERIALIZED (
         SELECT h.rowid AS session_row, h.updated_at, b.title AS book_title,
           CASE WHEN instr(lower(b.title), lower($query)) > 0 THEN -1
             ELSE (SELECT turn.key FROM jsonb_each(h.turns_json) AS turn
-              WHERE instr(lower(json_extract(turn.value, '$.question')), lower($query)) > 0
-                 OR instr(lower(json_extract(turn.value, '$.answer')), lower($query)) > 0
+              WHERE instr(${fold}(json_extract(turn.value, '$.question')), lower($query)) > 0
+                 OR instr(${fold}(json_extract(turn.value, '$.answer')), lower($query)) > 0
               ORDER BY turn.key DESC LIMIT 1)
           END AS turn_index
         FROM book_session_history AS h JOIN books AS b ON b.id = h.book_id
@@ -1043,7 +1047,12 @@ export class AppDatabase {
         SELECT *, CASE match_field WHEN 'book' THEN book_title WHEN 'question' THEN question ELSE answer END AS match_text
         FROM fields
       ), positions AS (
-        SELECT *, instr(lower(match_text), lower($query)) AS match_start FROM excerpts
+        SELECT book_id, conversation_id, scope, title, turn_count, updated_at, match_field, book_title, match_text,
+          instr(${fold}(match_text), lower($query)) AS match_start
+        FROM excerpts
+        -- One rowid per call. OFFSET prevents SQLite from inlining match_start
+        -- at every use below without materializing a temporary copy of the answer.
+        LIMIT 1 OFFSET 0
       )
       SELECT book_id, conversation_id, scope, title, turn_count, updated_at, match_field, substr(book_title, 1, 160) AS book_title,
         CASE WHEN match_start > 29 THEN '…' ELSE '' END ||
