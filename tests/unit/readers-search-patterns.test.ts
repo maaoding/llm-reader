@@ -76,10 +76,6 @@ async function epubReader(chapters: string[][]) {
     return {
       href: `chapter-${sectionIndex}.xhtml`, document: fixture, contents: fixture.documentElement,
       load: vi.fn().mockResolvedValue(fixture.documentElement), unload: vi.fn(),
-      find: vi.fn((query: string) => texts.flatMap((text, index) => {
-        const position = text.toLowerCase().indexOf(query.toLowerCase())
-        return position < 0 ? [] : [{ cfi: anchor(index, position), excerpt: text }]
-      })),
       cfiFromRange: vi.fn((range: Range) => anchor(paragraphs.indexOf(range.startContainer.parentElement as HTMLParagraphElement), range.startOffset))
     }
   })
@@ -121,17 +117,17 @@ it('unloads an EPUB section canceled during load without searching it or loading
   sections[0].load.mockImplementationOnce(async () => { controller.abort() })
   expect(await adapter.search('目标', controller.signal)).toEqual([])
   expect(sections[0].unload).toHaveBeenCalledOnce()
-  expect(sections[0].find).not.toHaveBeenCalled()
+  expect(sections[0].cfiFromRange).not.toHaveBeenCalled()
   expect(sections[1].load).not.toHaveBeenCalled()
   expect(await adapter.search('目标')).toHaveLength(2)
 })
 
-it('stops the EPUB match count inside a long chapter before calling find', async () => {
+it('stops a long EPUB scan before constructing ranges for later hits', async () => {
   const { adapter, sections } = await epubReader([[...Array<string>(600).fill('正文'), '目标']])
   const controller = new AbortController()
   vi.mocked(yieldSearchWork).mockImplementationOnce(async () => controller.abort())
   expect(await adapter.search('目标', controller.signal)).toEqual([])
-  expect(sections[0].find).not.toHaveBeenCalled()
+  expect(sections[0].cfiFromRange).not.toHaveBeenCalled()
   expect(sections[0].unload).toHaveBeenCalledOnce()
 })
 
@@ -259,22 +255,44 @@ it('resets the EPUB pattern between chapter scans and compacted excerpts', async
   expect(sections.every((section) => section.unload.mock.calls.length === 1)).toBe(true)
 })
 
+it('anchors EPUB hits to the original text even when lowercasing the prefix would change its length', async () => {
+  const prefix = '从 İstanbul 出发，抵达'
+  const query = '😀[码头]'
+  const { adapter, sections } = await epubReader([[prefix + query]])
+  expect(await adapter.search(query)).toEqual([
+    expect.objectContaining({ anchor: `epubcfi(/6/2!/4/2/1:${prefix.length})`, excerpt: prefix + query })
+  ])
+  expect(sections[0].cfiFromRange.mock.calls[0][0].toString()).toBe(query)
+})
+
+it.each([
+  ['啾啾啾', '啾啾', 1],
+  ['🙌🙌🙌', '🙌🙌', 2]
+] as const)('finds overlapping EPUB hits in %s without splitting a code point', async (text, query, offset) => {
+  const { adapter, sections } = await epubReader([[text]])
+  const results = await adapter.search(query)
+  expect(results.map((result) => result.anchor)).toEqual([
+    'epubcfi(/6/2!/4/2/1:0)', `epubcfi(/6/2!/4/2/1:${offset})`
+  ])
+  expect(sections[0].cfiFromRange.mock.calls.map(([range]) => range.toString())).toEqual([query, query])
+})
+
 it('keeps long EPUB matches intact when epub.js would clip the excerpt mid-character', async () => {
   const query = '😀'.repeat(100)
   const { adapter, sections } = await epubReader([['前'.repeat(100) + query + '后'.repeat(100)]])
   const results = await adapter.search(query)
-  expect(sections[0].find).not.toHaveBeenCalled()
+  expect(sections[0].cfiFromRange).toHaveBeenCalledOnce()
   expect(results).toEqual([expect.objectContaining({ excerpt: `…${'😀'.repeat(80)}…`, anchor: 'epubcfi(/6/2!/4/2/1:100)' })])
 })
 
-it('starts the bounded EPUB scan from the first hit after a count scan reaches the cap', async () => {
+it('limits EPUB range creation to the first 200 hits in reading order', async () => {
   const query = '[Alpha].+😀'
   const { adapter, sections } = await epubReader([Array.from({ length: 250 }, (_, index) => `${index} ${query}`)])
   const results = await adapter.search(query)
   expect(results).toHaveLength(200)
   expect(results[0].anchor).toBe('epubcfi(/6/2!/4/2/1:2)')
   expect(results.at(-1)?.anchor).toBe('epubcfi(/6/2!/4/400/1:4)')
-  expect(sections[0].find).not.toHaveBeenCalled()
+  expect(sections[0].cfiFromRange).toHaveBeenCalledTimes(200)
   expect(literalSearchExpression).toHaveBeenCalledTimes(1)
 })
 

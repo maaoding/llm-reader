@@ -262,10 +262,6 @@ describe('EPUB adapter safety utilities', () => {
       document: fixture,
       contents: fixture.documentElement,
       load: vi.fn().mockResolvedValue(fixture.documentElement),
-      find: vi.fn(() => [{
-        cfi: `epubcfi(/6/${(index + 1) * 2}!/4/2/1:4)`,
-        excerpt: fixture.body.textContent ?? ''
-      }]),
       cfiFromRange: vi.fn(() => `epubcfi(/6/${(index + 1) * 2}!/4/2/1:4)`),
       unload: vi.fn()
     }))
@@ -308,7 +304,7 @@ describe('EPUB adapter safety utilities', () => {
       expect.objectContaining({ chapterTitle: '第二章', excerpt: '第二章也包含 searchterm。' })
     ])
     expect(sections.every((section) => section.load.mock.calls.length === 1)).toBe(true)
-    expect(sections.every((section) => section.find.mock.calls.length === 1)).toBe(true)
+    expect(sections.every((section) => section.cfiFromRange.mock.calls.length === 1)).toBe(true)
     expect(sections.every((section) => section.unload.mock.calls.length === 1)).toBe(true)
 
     adapter.destroy()

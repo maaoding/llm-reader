@@ -97,10 +97,8 @@ interface EpubSectionSearchMatch {
 
 interface SearchableEpubSection {
   href: string
-  document?: Document
   contents?: Element
   load(request?: (path: string) => Promise<unknown>): Promise<Element>
-  find(query: string): EpubSectionSearchMatch[]
   cfiFromRange(range: Range): string
   unload(): void
 }
@@ -268,36 +266,6 @@ function sanitizeContents(contents: Contents, linkOptions?: EpubLinkOptions): vo
   })
 }
 
-function compactSearchExcerpt(value: string, expression: RegExp): string {
-  expression.lastIndex = 0
-  const match = expression.exec(value)
-  if (match) return searchExcerpt(value, match.index, match.index + match[0].length)
-  const characters = Array.from(value.replace(/\s+/gu, ' ').trim())
-  return `${characters.slice(0, 80).join('')}${characters.length > 80 ? '…' : ''}`
-}
-
-async function countSectionMatches(root: Element, expression: RegExp, limit: number, isCurrent: () => boolean): Promise<number> {
-  const walker = root.ownerDocument.createTreeWalker(root, 4)
-  let count = 0
-  let visited = 0
-  let current = walker.nextNode()
-  while (current) {
-    expression.lastIndex = 0
-    let match = expression.exec(current.textContent ?? '')
-    while (match) {
-      count += 1
-      if (count >= limit) return count
-      match = expression.exec(current.textContent ?? '')
-    }
-    if (++visited % 250 === 0) {
-      await yieldSearchWork()
-      if (!isCurrent()) return 0
-    }
-    current = walker.nextNode()
-  }
-  return count
-}
-
 async function boundedSectionMatches(
   section: SearchableEpubSection,
   expression: RegExp,
@@ -306,25 +274,30 @@ async function boundedSectionMatches(
 ): Promise<EpubSectionSearchMatch[]> {
   const root = section.contents
   if (!root) return []
-  const walker = root.ownerDocument.createTreeWalker(root, 4)
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const matches: EpubSectionSearchMatch[] = []
   let nodeCount = 0
   let current = walker.nextNode()
-  while (current && matches.length < limit && isCurrent()) {
-    if (current.nodeType === 3) {
-      const node = current as Text
-      expression.lastIndex = 0
-      let match = expression.exec(node.data)
-      while (match && matches.length < limit) {
-        const range = root.ownerDocument.createRange()
-        range.setStart(node, match.index)
-        range.setEnd(node, match.index + match[0].length)
-        matches.push({
-          cfi: section.cfiFromRange(range),
-          excerpt: searchExcerpt(node.data, match.index, match.index + match[0].length)
-        })
-        match = expression.exec(node.data)
-      }
+  while (current && isCurrent()) {
+    // Section.find uses offsets from a lowercased copy. A character such as İ
+    // can expand there, so build the range and excerpt from the original node.
+    const node = current as Text
+    const text = node.data
+    expression.lastIndex = 0
+    let match = expression.exec(text)
+    while (match) {
+      const end = match.index + match[0].length
+      const range = root.ownerDocument.createRange()
+      range.setStart(node, match.index)
+      range.setEnd(node, end)
+      matches.push({
+        cfi: section.cfiFromRange(range),
+        excerpt: searchExcerpt(text, match.index, end)
+      })
+      if (matches.length >= limit) return matches
+      // Preserve overlapping hits, advancing by one whole Unicode character.
+      expression.lastIndex = match.index + (text.codePointAt(match.index)! > 0xffff ? 2 : 1)
+      match = expression.exec(text)
     }
     nodeCount += 1
     if (nodeCount % 250 === 0) await yieldSearchWork()
@@ -591,21 +564,14 @@ export class EpubReaderAdapter implements ReaderAdapter {
         sanitizeContents({ content: section.contents } as Contents)
         section.contents.querySelectorAll('style,noscript,template').forEach((element) => element.remove())
         const remaining = READER_SEARCH_RESULT_LIMIT - results.length
-        // epub.js Section.find clips long nodes 75 UTF-16 units after the start of a hit.
-        // Build ranges directly if it would cut through the query.
-        const useRanges = query.length > 75 ||
-          await countSectionMatches(section.contents, expression, remaining + 1, isCurrent) > remaining
-        if (!isCurrent()) return []
-        const matches = useRanges
-          ? await boundedSectionMatches(section, expression, remaining, isCurrent)
-          : section.find(query).slice(0, remaining)
+        const matches = await boundedSectionMatches(section, expression, remaining, isCurrent)
         if (!isCurrent()) return []
         const title = this.relocationTitle(index, section.href)
         for (const match of matches) {
           if (!isEpubCfi(match.cfi)) continue
           results.push({
             anchor: match.cfi,
-            excerpt: useRanges ? match.excerpt : compactSearchExcerpt(match.excerpt, expression),
+            excerpt: match.excerpt,
             ...title
           })
           if (results.length >= READER_SEARCH_RESULT_LIMIT) return results
