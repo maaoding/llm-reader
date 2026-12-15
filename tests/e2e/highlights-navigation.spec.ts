@@ -61,7 +61,7 @@ test('saves TXT sentence highlights, keeps the tab on one line, restores the nat
     await expect(highlightsTab.locator('span')).toHaveCount(0)
     const tabFits = await highlightsTab.evaluate((element) => element.scrollWidth <= element.clientWidth)
     expect(tabFits).toBe(true)
-    await expect(page.getByTestId('highlight-list')).toContainText('摘录 · 1')
+    await expect(page.getByRole('heading', { name: '摘录 · 1' })).toBeVisible()
     await expect(page.getByTestId('highlight-item')).toHaveCount(1)
     await page.locator('.highlight-jump').click()
     await expect(page.getByTestId('selection-toolbar')).toBeVisible()

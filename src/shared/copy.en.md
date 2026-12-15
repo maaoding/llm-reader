@@ -188,6 +188,7 @@
 | assistant.clearSessionQuestion | Clear the current session? |
 | assistant.bookEmptyTitle | Find answers in the book |
 | assistant.bookEmptyHint | Ask about claims, concepts or connections between chapters; answers cite the passages used. |
+| reader.drawerClose | Close sidebar |
 | reader.contentsButton | Contents |
 | reader.layoutButton | Layout |
 | reader.displayButton | PDF tools |

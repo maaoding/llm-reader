@@ -46,7 +46,7 @@ import {
   Maximize,
   MessageSquareText,
   Minimize,
-  PanelLeftClose,
+  List,
   PanelTop,
   RefreshCw,
   Search,
@@ -801,6 +801,12 @@ export default function App(): ReactNode {
     focusSearchInput(searchInputRef.current)
   }, [searchInputRef, selectLeftView])
 
+  const drawerRailRef = useRef<HTMLElement>(null)
+  const closeReaderDrawer = (): void => {
+    drawerRailRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true })
+    setLeftPanelOpen(false)
+  }
+
   const toggleLeftPanelView = useCallback((view: Exclude<LeftView, 'library'>): void => {
     if (leftPanelOpen && leftView === view) {
       setLeftPanelOpen(false)
@@ -835,13 +841,20 @@ export default function App(): ReactNode {
         return
       }
       if (event.key === 'Escape' && !isSelectPickerOpen(event.target) && !settingsOpen && !assistantDialogOpen && !detailsBook) {
+        const focused = document.activeElement
+        if (!selection && page === 'reading' && leftPanelOpen && focused &&
+          (drawerRef.current?.parentElement?.contains(focused) || drawerRailRef.current?.contains(focused))) {
+          event.preventDefault()
+          closeReaderDrawer()
+          return
+        }
         adapterRef.current?.clearSelection()
         setSelection(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [assistantDialogOpen, bookState, detailsBook, isHighlightEditorOpen, openSearchView, page, settingsOpen])
+  }, [assistantDialogOpen, bookState, detailsBook, drawerRef, isHighlightEditorOpen, leftPanelOpen, openSearchView, page, selection, settingsOpen])
 
   const enqueueRequest = async (action: LlmAction, question: string, tabId: string, sourceSelection?: ReaderSource, replaceTurnId?: string): Promise<boolean> => {
     const cleanQuestion = question.trim()
@@ -1797,6 +1810,16 @@ export default function App(): ReactNode {
             <button className="secondary-button" data-testid="library-resume-open" type="button" onClick={() => void openBook(resumeBook, 'reading')}>{copy('workspace.continue')}</button>
           </div>
         )}
+        {page === 'reading' && leftView !== 'library' && (
+          <div className="reader-drawer-heading">
+            <h2>{leftView === 'toc' ? copy('library.tocAria') : leftView === 'search' ? copy('reader.searchTitle')
+              : copy('highlights.count', { count: highlights.length })}</h2>
+            <button type="button" className="icon-button" data-testid="reader-drawer-close"
+              aria-label={copy('reader.drawerClose')} title={copy('reader.drawerClose')} onClick={closeReaderDrawer}>
+              <X size={17} aria-hidden="true" />
+            </button>
+          </div>
+        )}
         <div className="sidebar-content" ref={drawerRef}>
           {page === 'library' && (
             <div className="library-list" data-testid="library-list" ref={libraryListRef}>
@@ -1859,9 +1882,9 @@ export default function App(): ReactNode {
 
       </aside>
 
-      {activeBook && page === 'reading' && <nav className="reader-rail" aria-label={copy('reader.toolsAria')}>
+      {activeBook && page === 'reading' && <nav ref={drawerRailRef} className="reader-rail" aria-label={copy('reader.toolsAria')}>
         <div className="reader-rail-tools">
-          <button className="reader-rail-button" type="button" data-testid="reader-contents-button" aria-label={copy('reader.contentsButton')} title={copy('reader.contentsButton')} aria-pressed={leftPanelOpen && leftView === 'toc'} onClick={() => toggleLeftPanelView('toc')}><PanelLeftClose size={19} /></button>
+          <button className="reader-rail-button" type="button" data-testid="reader-contents-button" aria-label={copy('reader.contentsButton')} title={copy('reader.contentsButton')} aria-pressed={leftPanelOpen && leftView === 'toc'} onClick={() => toggleLeftPanelView('toc')}><List size={19} /></button>
           <button ref={highlightsButtonRef} className="reader-rail-button" data-testid="highlights-tab" type="button" aria-label={copy('library.tabHighlights')} title={copy('library.tabHighlights')} aria-pressed={leftPanelOpen && leftView === 'highlights'} onClick={() => toggleLeftPanelView('highlights')}><Bookmark size={19} /></button>
           <button className="reader-rail-button" data-testid="reader-search-button" type="button" aria-label={copy('reader.searchOpen')} title={copy('reader.searchOpen')} aria-pressed={leftPanelOpen && leftView === 'search'} onClick={() => toggleLeftPanelView('search')}><Search size={19} /></button>
           {activeBook.format === 'pdf' && <button ref={ocrReadingToggleRef} className="reader-rail-button" data-testid="ocr-reading-toggle" type="button" aria-label={copy('ocrReading.title')} title={copy('ocrReading.title')} aria-pressed={ocrReadingOpen} disabled={bookState !== 'ready'}

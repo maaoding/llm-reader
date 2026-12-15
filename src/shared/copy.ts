@@ -362,6 +362,7 @@ export const COPY_KEYS = [
   'assistant.clearSessionQuestion',
   'assistant.bookEmptyTitle',
   'assistant.bookEmptyHint',
+  'reader.drawerClose',
   'reader.contentsButton',
   'reader.layoutButton',
   'reader.displayButton',

@@ -188,6 +188,7 @@
 | assistant.clearSessionQuestion | 清空当前会话？ |
 | assistant.bookEmptyTitle | 从书中寻找答案 |
 | assistant.bookEmptyHint | 询问书中的观点、概念或章节联系，回答会附上本次参考的原文。 |
+| reader.drawerClose | 关闭侧栏 |
 | reader.contentsButton | 目录 |
 | reader.layoutButton | 排版 |
 | reader.displayButton | PDF 工具 |

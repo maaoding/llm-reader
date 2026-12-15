@@ -765,26 +765,37 @@ button:disabled {
   padding: 8px;
 }
 
-.reader-search-heading {
+.reader-drawer-heading {
   display: flex;
-  min-height: 32px;
+  flex: none;
   align-items: center;
   justify-content: space-between;
-  padding: 0 2px 6px 4px;
+  height: 52px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--ui-line);
 }
 
-.reader-search-heading h2 {
+.reader-drawer-heading h2 {
   margin: 0;
-  color: var(--ink-soft);
-  font-family: ui-serif, "Noto Serif SC", serif;
-  font-size: calc(13px * var(--interface-scale));
-  font-weight: 650;
+  color: var(--ui-ink);
+  font-size: calc(var(--ui-text-size) * var(--interface-scale));
+  font-weight: 600;
 }
 
-.reader-search-heading .icon-button {
-  width: calc(28px * var(--interface-scale));
-  height: calc(28px * var(--interface-scale));
+.reader-drawer-heading .icon-button {
+  width: 32px;
+  height: 32px;
 }
+
+@media (max-height: 700px) {
+  .right-sidebar .assistant-scroll > .empty-state {
+    min-height: 100%;
+    padding: 4px;
+  }
+  .right-sidebar .assistant-scroll > .empty-state .empty-icon { display: none; }
+  .right-sidebar .assistant-scroll > .empty-state p { max-width: 100%; line-height: 1.45; }
+}
+
 
 .reader-search-modes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; margin-bottom: 6px; }
 .reader-search-modes button { padding: 5px 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-soft); background: var(--panel-solid); font-size: max(12px, calc(12px * var(--interface-scale))); }
@@ -2904,26 +2915,9 @@ button.citation-valid:hover {
   scrollbar-width: thin;
 }
 
-.highlight-list-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 2px 3px 5px;
-  color: var(--muted);
-  font-size: max(12px, calc(12px * var(--interface-scale)));
-}
-
-.highlight-list-heading h2 {
-  margin: 0;
-  color: var(--ink-soft);
-  font-family: ui-serif, "Noto Serif SC", serif;
-  font-size: calc(13px * var(--interface-scale));
-  font-weight: 650;
-}
-
-.highlight-list-heading span {
-  color: var(--faint);
-  font-size: max(12px, calc(12px * var(--interface-scale)));
+.highlight-result-count {
+  color: var(--ui-muted);
+  font-size: var(--ui-small-size);
 }
 
 .highlight-controls {
@@ -4760,7 +4754,8 @@ button.citation-valid:hover {
   }
 }
 
-@keyframes drawer-in { from { opacity: 0; transform: translateX(-8px); } }
+@keyframes drawer-in { from { transform: translateX(-4px); } }
+@keyframes drawer-content-in { from { opacity: .72; } }
 @keyframes search-navigation-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes jump-to-latest-in { from { opacity: 0; transform: translateY(4px); } }
 @keyframes result-panel-in { from { opacity: 0; translate: 0 -4px; } }
@@ -4773,8 +4768,8 @@ button.citation-valid:hover {
   :is(.insight-item, .recent-conversations-list > button).is-returned { animation: result-return 600ms ease-out; }
   :is(.conversation-outline, .recent-conversations-list, .assistant-session-search) button { transition: background-color 120ms ease-out, color 120ms ease-out; }
   .workbench-header .assistant-session-search { animation: fade-in 140ms ease-out; }
-  .workspace-shell[data-page="reading"][data-left-open="true"] > .left-sidebar { animation: drawer-in 160ms ease-out; }
-  .workspace-shell[data-page="reading"] .sidebar-content > :is(.toc-list, .reader-search, .highlight-list) { animation: fade-in 120ms ease-out; }
+  .workspace-shell[data-page="reading"][data-left-open="true"] > .left-sidebar { animation: drawer-in 130ms ease-out; }
+  .workspace-shell[data-page="reading"] .sidebar-content > :is(.toc-list, .reader-search, .highlight-list) { animation: drawer-content-in 110ms ease-out; }
   .reader-search-navigation { animation: search-navigation-in 150ms ease-out; }
   .jump-to-latest { animation: jump-to-latest-in 140ms ease-out; }
   .reader-search-result { transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease; }

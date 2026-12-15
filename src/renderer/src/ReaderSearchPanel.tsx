@@ -52,7 +52,6 @@ export function ReaderSearchPanel({ search, onNavigate, uiLanguage }: ResultNavi
       event.stopPropagation()
       cancelSearch()
     }}>
-    <div className="reader-search-heading"><h2>{copy('reader.searchTitle')}</h2></div>
     <div className="reader-search-modes" role="group" aria-label={copy('reader.searchModeAria')}>
       <button type="button" data-testid="reader-search-text-mode" aria-pressed={searchMode === 'text'}
         onClick={() => setSearchMode('text')}>{copy('reader.searchTextMode')}</button>

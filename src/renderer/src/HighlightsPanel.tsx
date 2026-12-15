@@ -37,10 +37,9 @@ export function HighlightsPanel({
   const controlsDisabled = loading || Boolean(error) || exporting
 
   return <div className="highlight-list" data-testid="highlight-list" aria-label={copy('library.highlightsAria')}>
-    <div className="highlight-list-heading">
-      <h2>{copy('highlights.title')}</h2>
-      <span data-testid="highlight-result-count">{copy(filtering ? 'highlights.filteredCount' : 'highlights.count', { count: visible.length })}</span>
-    </div>
+    {filtering && <span className="highlight-result-count" data-testid="highlight-result-count">
+      {copy('highlights.filteredCount', { count: visible.length })}
+    </span>}
     {bookId && records.length > 0 && <div className="highlight-controls">
       <input className="highlight-filter-text" type="search" data-testid="highlight-filter-text"
         aria-label={copy('highlights.filterText')} placeholder={copy('highlights.filterText')} maxLength={200}
