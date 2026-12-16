@@ -235,6 +235,11 @@ export default function App(): ReactNode {
   const adapterRef = useRef<ReaderAdapter | null>(null)
   const activeBookRef = useRef<BookRecord | null>(null)
   const openSequenceRef = useRef(0)
+  // 离开阅读页后仍允许书籍加载完毕，但旧跳转不能再切页或改变阅读位置。
+  const readingVisitRef = useRef(0)
+  useLayoutEffect(() => {
+    if (page !== 'reading') readingVisitRef.current += 1
+  }, [page])
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastProgressFlushRef = useRef(0)
   const closingRef = useRef(false)
@@ -1024,7 +1029,8 @@ export default function App(): ReactNode {
   ): Promise<boolean> => {
     const adapter = adapterRef.current
     if (!adapter) return false
-    const isCurrent = () => adapterRef.current === adapter && (!currentSearch || currentSearch())
+    const visit = readingVisitRef.current
+    const isCurrent = () => readingVisitRef.current === visit && adapterRef.current === adapter && (!currentSearch || currentSearch())
     if (!currentSearch) dismissResult()
     setOcrReadingOpen(false)
     setPage('reading')
@@ -1077,9 +1083,9 @@ export default function App(): ReactNode {
     const book = books.find((item) => item.id === bookId)
     if (!book) { pushToast(copy('workbench.missingSource'), 'error'); return }
     rememberWorkbench()
+    const visit = readingVisitRef.current
     await openBook(book, 'reading', { focusLiveTab: false })
-    if (activeBookRef.current?.id === bookId && adapterRef.current) {
-      setPage('reading')
+    if (readingVisitRef.current === visit && activeBookRef.current?.id === bookId && adapterRef.current) {
       await navigateToAnchor(anchor, false, chapterTitle)
     }
   }, [books, navigateToAnchor, openBook, pushToast, rememberWorkbench])

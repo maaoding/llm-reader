@@ -198,3 +198,65 @@ test('reserves scrollbar space for long TXT only, skips reduced-motion transitio
     await cleanupE2eWorkspace(application, workspace.root)
   }
 })
+
+test('a late book load cannot pull the reader away from a workbench after returning from a citation', async () => {
+  const workspace = await createE2eWorkspace('reader-citation-return-')
+  let application: ElectronApplication | undefined
+  try {
+    const files = ['西岸记录', '东岸记录'].map(title => join(workspace.root, title + '.txt'))
+    const text = '东岸的潮位在午后回落。'
+    await writeFile(files[0], '西岸的观测在清晨开始。')
+    await writeFile(files[1], text)
+    const launched = await launchReader({ userData: workspace.userData })
+    application = launched.application
+    const { page } = launched
+    await showLibrary(page)
+    await application.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as unknown as typeof dialog.showOpenDialog
+    }, files)
+    await page.getByTestId('import-book').click()
+    await expect(page.getByTestId('book-import-summary')).toContainText('已导入 2 本')
+    await page.getByTestId('book-import-close').click()
+    const payload = await page.evaluate(async text => {
+      const books = (await window.readerApi.listBooks()).map(({ id, title }) => ({ id, title }))
+      const east = books.find(book => book.title === '东岸记录')!
+      const bookIds = books.map(book => book.id)
+      const record = await window.readerApi.createWorkbench({ name: '两岸对读', bookIds })
+      await window.readerApi.saveWorkbench({
+        id: record.id, name: record.name, bookIds, draft: '保留草稿', webSearch: 'off', persona: null,
+        turns: [{ id: crypto.randomUUID(), bookIds, question: '潮位何时回落？', answer: '午后 [P1]。', model: 'fixture',
+          status: 'completed', context: { scope: 'books', bookId: bookIds[0], books, selection: null, background: '',
+            coverage: { covered: 1, total: 2 }, passages: [{ id: 'P1', bookId: east.id, bookTitle: east.title, text, anchor: 'txt:0:' + text.length }] } }]
+      })
+      const result = await window.readerApi.readBook(east.id)
+      return { book: result.book, bytes: Array.from(result.bytes) }
+    }, text)
+    await page.getByTestId('book-item').filter({ hasText: '西岸记录' }).click()
+    await expect(page.locator('.reader-surface.is-ready')).toContainText('清晨')
+    await page.getByTestId('nav-archives').click()
+    await page.getByTestId('nav-workbenches').click()
+    await page.locator('.workbench-card').click()
+    await application.evaluate(({ ipcMain }, { channel, payload }) => {
+      const state: NonNullable<LoadingProcess['__readerLoadRace']> = { pending: false }
+      ;(globalThis as LoadingProcess).__readerLoadRace = state
+      ipcMain.removeHandler(channel)
+      ipcMain.handle(channel, (_event, id) => new Promise<BookPayload>(resolve => {
+        if (id !== payload.book.id) throw new Error('Unexpected source book')
+        state.pending = true
+        state.release = () => resolve({ book: payload.book, bytes: new Uint8Array(payload.bytes) })
+      }))
+    }, { channel: IPC_CHANNELS.booksRead, payload })
+    const reference = page.getByTestId('workbench-turn').getByTestId('citation-valid')
+    await reference.press('Enter')
+    await page.getByTestId('source-preview-jump').press('Enter')
+    await expect.poll(() => application!.evaluate(() => (globalThis as LoadingProcess).__readerLoadRace?.pending)).toBe(true)
+    await page.getByTestId('nav-archives').press('Enter')
+    await expect(reference).toBeVisible()
+    await application.evaluate(() => (globalThis as LoadingProcess).__readerLoadRace!.release!())
+    await expect(page.locator('.reader-surface.is-ready')).toContainText(text)
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-page', 'archives')
+    await expect(page.getByTestId('workbench-question')).toHaveValue('保留草稿')
+  } finally {
+    await cleanupE2eWorkspace(application, workspace.root)
+  }
+})
