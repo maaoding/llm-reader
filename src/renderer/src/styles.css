@@ -155,6 +155,8 @@
 .workbench-hint { margin: 16px 0 0; }
 .workbench-conversation { --workbench-gutter: max(24px, calc((100% - 840px) / 2)); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .workbench-turns { overflow: auto; flex: 1; padding: 24px var(--workbench-gutter); scrollbar-color: var(--ui-line-strong) transparent; scrollbar-width: thin; }
+/* 键盘聚焦引用时，给浮动的“回到最新”按钮和焦点环留出空间。 */
+.workbench-turns :is(button.citation-valid, .answer-source-item > button) { scroll-margin-block-end: calc(36px + 1.5em); }
 .workspace-shell .assistant-dialog .workbench-conversation > .assistant-composer { padding: 12px var(--workbench-gutter); }
 .workbench-empty { display: flex; min-height: 240px; align-items: center; justify-content: center; flex-direction: column; gap: 12px; color: var(--ui-muted); text-align: center; padding: 24px; }
 .workbench-turn { overflow-wrap: anywhere; }

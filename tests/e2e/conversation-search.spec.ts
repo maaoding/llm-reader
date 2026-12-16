@@ -119,6 +119,24 @@ test('finds individual occurrences and returns to the same repeated reference ac
     await page.locator('.workbench-card').click()
     await expect(page.getByTestId('workbench-search-open')).toBeVisible()
     await checkProfiles(application, page, 'workbench')
+
+    // Start with the next citation at the lower edge, under the floating latest button.
+    await setSearchProfile(application, page, ['light', 1180, 800, 100])
+    const citations = page.getByTestId('workbench-turn').getByTestId('citation-valid')
+    await citations.nth(5).focus()
+    await page.keyboard.press('Escape')
+    const target = citations.nth(6)
+    await target.evaluate((button) => {
+      const list = button.closest('.workbench-turns')!
+      list.scrollTop += button.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom + 12
+    })
+    const latest = page.getByTestId('jump-to-latest')
+    await expect(latest).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(target).toBeFocused()
+    await page.keyboard.press('Escape')
+    expect(await target.evaluate((button) => button.getBoundingClientRect().bottom))
+      .toBeLessThan(await latest.evaluate((button) => button.getBoundingClientRect().top))
   } finally {
     await cleanupE2eWorkspace(application, workspace.root)
   }
