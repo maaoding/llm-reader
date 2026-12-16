@@ -134,12 +134,20 @@ test('PDF source ranges navigate both pages, return and survive archived followu
     expect(table.sources?.map((source) => source.page)).toEqual([3, 4])
     await page.locator('.answer-sources').last().locator('summary').click()
     const tableSource = page.getByTestId('source-preview-trigger').nth(snapshot.passages.indexOf(table))
-    const preview = page.getByTestId('source-preview')
+    // A previous auto popover can remain mounted until its queued close event runs.
+    const preview = page.locator('[data-testid="source-preview"]:popover-open')
+    const openTablePreview = async (): Promise<void> => {
+      await tableSource.click()
+      await expect(preview).toHaveCount(1)
+      await expect(preview).toBeVisible()
+      await expect(preview).toContainText('只能定位到整张表')
+      const text = preview.getByTestId('source-preview-text')
+      await expect(text).toBeFocused()
+      expect(await text.textContent()).toBe(table.text)
+    }
     const natural = await page.getByTestId('reader-host').evaluate((host) => host.scrollTop)
     for (const targetPage of [3, 4]) {
-      await tableSource.click()
-      await expect(preview).toContainText('只能定位到整张表')
-      expect(await preview.getByTestId('source-preview-text').textContent()).toBe(table.text)
+      await openTablePreview()
       await preview.getByRole('button', { name: `第 ${targetPage} 页`, exact: true }).click()
       await expect.poll(() => page.getByTestId('reader-host').evaluate((host, number) => {
         const rect = host.querySelector(`.pdf-page[data-page-number="${number}"]`)!.getBoundingClientRect()
@@ -156,7 +164,7 @@ test('PDF source ranges navigate both pages, return and survive archived followu
         await resizeWorkspace(application, page, width, height)
         await showAssistant(page)
         await showReferences(page)
-        await tableSource.click()
+        await openTablePreview()
         await expect(preview.getByRole('button', { name: '第 4 页', exact: true })).toBeInViewport()
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
         await page.screenshot({ path: test.info().outputPath(`sources-${color}-${width}.png`) })
