@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import React from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ContextSnapshot, PdfImageRegionSource, SelectionContext } from '../../src/shared/contracts'
 import { AnswerText } from '../../src/renderer/src/AnswerText'
 import { EvidenceSources } from '../../src/renderer/src/EvidenceSources'
+import { restorePassageFocus } from '../../src/renderer/src/PassagePreview'
 import { citationExcerpt, createCitationResolver } from '../../src/renderer/src/citations'
 import { copyIn, setCopyLanguage } from '../../src/shared/copy'
 
@@ -73,6 +74,23 @@ describe('citation presentation', () => {
     expect(screen.getByTestId('source-preview-text').textContent).toBe('相同原文')
     expect(screen.getByText(copyIn('zh', 'workbench.missingSource'))).toBeTruthy()
     expect(screen.queryByTestId('source-preview-jump')).toBeNull()
+  })
+
+  it('restores focus quietly without suppressing the next keyboard preview', () => {
+    const context: ContextSnapshot = {
+      scope: 'book', bookId: selection.bookId, selection: null, background: '', coverage: { covered: 0, total: 0 },
+      passages: [{ id: 'P1', text: '观测记录', anchor: 'txt:0:4' }]
+    }
+    render(<EvidenceSources passages={context.passages} context={context} onNavigate={vi.fn()} />)
+    const trigger = screen.getByRole<HTMLButtonElement>('button')
+    act(() => restorePassageFocus(trigger))
+    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByTestId('source-preview')).toBeNull()
+    act(() => { trigger.blur(); trigger.focus() })
+    expect(screen.getByTestId('source-preview-text').textContent).toBe('观测记录')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('source-preview')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('previews the exact passage for each turn and uses the same evidence in the source list', () => {

@@ -35,14 +35,15 @@ export function captureLocation(list: HTMLElement, session: string, query: strin
   }
 }
 
-export function restoreLocation(list: HTMLElement, location: AnswerLocation): void {
+export function restoreLocation(list: HTMLElement, location: AnswerLocation): HTMLButtonElement | undefined {
   const turn = location.turnId
     ? Array.from(list.querySelectorAll<HTMLElement>('[data-turn-id]')).find((item) => item.dataset.turnId === location.turnId)
     : list
-  const trigger = turn?.querySelectorAll(anchors[location.anchor])[location.ordinal]
+  const trigger = turn?.querySelectorAll<HTMLButtonElement>(anchors[location.anchor])[location.ordinal]
   if (!trigger) return
   const top = Math.max(0, Math.min(location.top, list.clientHeight - trigger.getBoundingClientRect().height))
   list.scrollTop += trigger.getBoundingClientRect().top - list.getBoundingClientRect().top - top
+  return trigger
 }
 
 // Each full workspace owns one pending return. No DOM nodes, answer bodies

@@ -206,7 +206,7 @@ test('a late book load cannot pull the reader away from a workbench after return
     const files = ['西岸记录', '东岸记录'].map(title => join(workspace.root, title + '.txt'))
     const text = '东岸的潮位在午后回落。'
     await writeFile(files[0], '西岸的观测在清晨开始。')
-    await writeFile(files[1], text)
+    await writeFile(files[1], text + '\n\n' + '傍晚再次观测水面。\n\n'.repeat(60))
     const launched = await launchReader({ userData: workspace.userData })
     application = launched.application
     const { page } = launched
@@ -224,7 +224,7 @@ test('a late book load cannot pull the reader away from a workbench after return
       const record = await window.readerApi.createWorkbench({ name: '两岸对读', bookIds })
       await window.readerApi.saveWorkbench({
         id: record.id, name: record.name, bookIds, draft: '保留草稿', webSearch: 'off', persona: null,
-        turns: [{ id: crypto.randomUUID(), bookIds, question: '潮位何时回落？', answer: '午后 [P1]。', model: 'fixture',
+        turns: [{ id: crypto.randomUUID(), bookIds, question: '潮位何时回落？', answer: '午后 [P1]。再核对同一段 [P1]。', model: 'fixture',
           status: 'completed', context: { scope: 'books', bookId: bookIds[0], books, selection: null, background: '',
             coverage: { covered: 1, total: 2 }, passages: [{ id: 'P1', bookId: east.id, bookTitle: east.title, text, anchor: 'txt:0:' + text.length }] } }]
       })
@@ -246,7 +246,7 @@ test('a late book load cannot pull the reader away from a workbench after return
         state.release = () => resolve({ book: payload.book, bytes: new Uint8Array(payload.bytes) })
       }))
     }, { channel: IPC_CHANNELS.booksRead, payload })
-    const reference = page.getByTestId('workbench-turn').getByTestId('citation-valid')
+    const reference = page.getByTestId('workbench-turn').getByTestId('citation-valid').nth(1)
     await reference.press('Enter')
     await page.getByTestId('source-preview-jump').press('Enter')
     await expect.poll(() => application!.evaluate(() => (globalThis as LoadingProcess).__readerLoadRace?.pending)).toBe(true)
@@ -256,6 +256,22 @@ test('a late book load cannot pull the reader away from a workbench after return
     await expect(page.locator('.reader-surface.is-ready')).toContainText(text)
     await expect(page.getByTestId('app-shell')).toHaveAttribute('data-page', 'archives')
     await expect(page.getByTestId('workbench-question')).toHaveValue('保留草稿')
+    await expect(reference).toBeFocused()
+    await expect(page.getByTestId('source-preview')).toHaveCount(0)
+
+    // Revisit the second occurrence without touching the mouse.
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('source-preview-text')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByTestId('source-preview-jump')).toBeFocused()
+    await page.keyboard.press('Enter')
+    const host = page.getByTestId('reader-host')
+    await expect(host).toBeFocused()
+    await page.keyboard.press('PageDown')
+    await expect.poll(() => host.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+    await page.getByTestId('nav-archives').press('Enter')
+    await expect(reference).toBeFocused()
+    await expect(page.getByTestId('source-preview')).toHaveCount(0)
   } finally {
     await cleanupE2eWorkspace(application, workspace.root)
   }

@@ -6,6 +6,13 @@ import { evidencePages, passageChapter, passagePage } from './passage-locations'
 
 export type NavigatePassage = (anchor: string, bookId?: string, chapterTitle?: string) => void
 
+// Returning from either the popover or the reader must not reopen the preview.
+const restoringFocus = new WeakSet<HTMLButtonElement>()
+export function restorePassageFocus(trigger: HTMLButtonElement): void {
+  restoringFocus.add(trigger)
+  try { trigger.focus({ preventScroll: true }) } finally { restoringFocus.delete(trigger) }
+}
+
 interface PassagePreviewProps {
   passage: Passage
   context: Pick<ContextSnapshot, 'scope' | 'bookId' | 'books' | 'selection'>
@@ -24,7 +31,6 @@ export function PassagePreview({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLSpanElement>(null)
   const textRef = useRef<HTMLSpanElement>(null)
-  const restoreFocus = useRef(false)
   const focusOnOpen = useRef(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const panelId = useId()
@@ -34,17 +40,13 @@ export function PassagePreview({
   }, [])
   const show = (): void => {
     cancelClose()
-    if (!restoreFocus.current) setOpen(true)
+    if (triggerRef.current && !restoringFocus.has(triggerRef.current)) setOpen(true)
   }
   const close = useCallback((returnFocus: boolean): void => {
     cancelClose()
     focusOnOpen.current = false
     setOpen(false)
-    if (returnFocus) {
-      restoreFocus.current = true
-      triggerRef.current?.focus({ preventScroll: true })
-      restoreFocus.current = false
-    }
+    if (returnFocus && triggerRef.current) restorePassageFocus(triggerRef.current)
   }, [cancelClose])
   const scheduleClose = (keepFocus: boolean): void => {
     if (!open) return

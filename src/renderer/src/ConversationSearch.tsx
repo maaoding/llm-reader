@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { copy, getCopyLanguage } from '@shared/copy'
 import { ConversationOutline, type OutlineTurn } from './ConversationOutline'
 import { createConversationIndex, type ConversationHit, type ConversationMatches } from './conversation-search'
+import { restorePassageFocus } from './PassagePreview'
 import { captureLocation, restoreLocation, type AnswerSearchOptions, type InitialLocation } from './use-answer-return'
 
 const NEIGHBOURS = 160
@@ -142,8 +143,12 @@ export function ConversationSearch({ target, list, turns, quote, session, initia
       if (!matches.count) clearHighlights()
       const range = paint(matches, index)
       if (restore.current) {
-        restoreLocation(node, restore.current)
+        const trigger = restoreLocation(node, restore.current)
         restore.current = null
+        // A long search may finish after the user has already moved into a draft.
+        if (workbench && trigger && node.ownerDocument.activeElement?.matches('button[aria-current="page"]:focus-visible')) {
+          restorePassageFocus(trigger)
+        }
         hold()
       } else if (range && !located.current) {
         located.current = true
@@ -151,7 +156,7 @@ export function ConversationSearch({ target, list, turns, quote, session, initia
         hold()
       }
     })
-  }, [list, target, search, turns, quote, term, query, requested, hold, language])
+  }, [list, target, search, turns, quote, term, query, requested, hold, language, workbench])
 
   function change(value: string): void {
     setInput(value)

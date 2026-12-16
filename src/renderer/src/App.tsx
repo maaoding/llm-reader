@@ -1082,13 +1082,15 @@ export default function App(): ReactNode {
   const navigateWorkbenchSource = useCallback(async (bookId: string, anchor: string, chapterTitle?: string): Promise<void> => {
     const book = books.find((item) => item.id === bookId)
     if (!book) { pushToast(copy('workbench.missingSource'), 'error'); return }
+    const keyboard = document.activeElement?.matches(':focus-visible')
     rememberWorkbench()
     const visit = readingVisitRef.current
     await openBook(book, 'reading', { focusLiveTab: false })
     if (readingVisitRef.current === visit && activeBookRef.current?.id === bookId && adapterRef.current) {
-      await navigateToAnchor(anchor, false, chapterTitle)
+      const jumped = await navigateToAnchor(anchor, false, chapterTitle)
+      if (jumped && keyboard && document.activeElement === document.body) focusReadingArea()
     }
-  }, [books, navigateToAnchor, openBook, pushToast, rememberWorkbench])
+  }, [books, focusReadingArea, navigateToAnchor, openBook, pushToast, rememberWorkbench])
 
   const navigateToSearchResult = async (index: number): Promise<void> => {
     const viewRevision = leftViewRevisionRef.current
