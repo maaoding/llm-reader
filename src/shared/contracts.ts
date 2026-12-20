@@ -27,6 +27,7 @@ export const IPC_CHANNELS = {
   backupPreferences: 'backup:preferences',
   backupPreferencesApplied: 'backup:preferences-applied',
   workbenchesList: 'workbenches:list',
+  branchCreate: 'conversations:branch',
   workbenchesListSummaries: 'workbenches:list-summaries',
   workbenchesGet: 'workbenches:get',
   workbenchesCreate: 'workbenches:create',
@@ -106,6 +107,12 @@ export const IPC_CHANNELS = {
   notesIndex: 'notes:index',
   notesChapter: 'notes:chapter',
   documentPrepare: 'document:prepare',
+  translationRead: 'translation:read',
+  translationTerm: 'translation:term',
+  translationPreview: 'translation:preview',
+  translationStart: 'translation:start',
+  translationCancel: 'translation:cancel',
+  translationProgress: 'translation:progress',
   documentCancel: 'document:cancel',
   documentSearch: 'document:search',
   localSearchCancel: 'search:cancel-local',
@@ -364,6 +371,73 @@ export interface NormalizedDocument {
   diagnostics: DocumentDiagnostic[]
   pageCount?: number
 }
+export type TranslationRange =
+  | { kind: 'chapter'; nodeId: string }
+  | { kind: 'pages' | 'paragraphs'; from: number; to: number }
+
+export interface TranslationTerm { source: string; translation: string }
+export interface TranslationQuery {
+  bookId: string
+  target: string
+  range?: TranslationRange
+}
+export interface TranslationTermEdit {
+  bookId: string
+  target: string
+  before: TranslationTerm | null
+  after: TranslationTerm | null
+}
+export interface TranslationSource {
+  id: string
+  source: string
+  heading: boolean
+  paragraph?: number
+  page?: number
+  lastPage?: number
+  anchor: string
+  terms: TranslationTerm[]
+}
+export interface TranslationResult {
+  text: string
+  model: string
+  requestedModel: string
+  profileId: string
+  promptVersion: number
+  terms: TranslationTerm[]
+}
+export interface TranslationRow extends TranslationSource {
+  result?: TranslationResult
+  failed: boolean
+  outdated: boolean
+}
+export interface TranslationView {
+  target: string
+  revision: string
+  range: TranslationRange
+  chapters: { id: string; title: string }[]
+  total: number
+  ocr: boolean
+  excluded: number
+  rows: TranslationRow[]
+  glossary: TranslationTerm[]
+}
+export type TranslationMode = 'remaining' | 'failed' | 'all' | 'selected'
+export interface TranslationPlan extends TranslationQuery {
+  range: TranslationRange
+  revision: string
+  profileId: string
+  mode: TranslationMode
+  ids?: string[]
+}
+export interface TranslationPreview {
+  ticket: string
+  service: string
+  model: string
+  target: string
+  rows: TranslationSource[]
+}
+export interface TranslationProgress { ticket: string; row: TranslationRow }
+
 export interface BookDocumentState {
   status: 'empty' | 'preparing' | 'paused' | 'ready' | 'error'
   jobId: string
@@ -573,7 +647,12 @@ export interface WebSearchRecord {
   sources: WebSearchSource[]
 }
 
+/** Local attribution for an explicitly attached pair. Only quote and note go to the model. */
+export type QuestionNote = Pick<HighlightRecord, 'id' | 'bookId' | 'quote' | 'note'>
+export type QuestionNoteReplay = { turnId: string } | { insightId: string }
+
 export interface ContextSnapshot {
+  personalNotes?: QuestionNote[]
   scope: 'selection' | 'book' | 'books'
   bookId: string
   books?: Array<{ id: string; title: string }>
@@ -626,6 +705,8 @@ export const MAX_HISTORY_MESSAGE_LENGTH = 20_000
 export const MAX_SESSION_TURNS = 20
 
 interface LlmRequestBase {
+  personalNotes?: QuestionNote[]
+  replayPersonalNotes?: QuestionNoteReplay
   requestId: string
   conversationId: string
   action: LlmAction
@@ -739,6 +820,7 @@ export interface PersonaSelection { presetId: string | null; name: string; promp
 export interface PersonaSettings { presets: AssistantPersona[]; defaultId: string | null }
 
 export interface SavedInsight {
+  branch?: ConversationBranch
   id: string
   conversationId: string
   bookId: string
@@ -765,12 +847,13 @@ export interface InsightArchiveRecord extends SavedInsight {
 }
 
 export type InsightArchivePreview = Pick<InsightArchiveRecord,
-  'id' | 'bookId' | 'book' | 'selection' | 'context' | 'question' | 'answer' | 'createdAt'>
+  'id' | 'bookId' | 'book' | 'selection' | 'context' | 'question' | 'answer' | 'createdAt' | 'branch'> & { hasPersonalNotes?: boolean }
 
-export type InsightExportScope =
+export type InsightExportScope = { includePersonalNotes?: boolean } & (
   | { kind: 'all' }
   | { kind: 'book'; bookId: string }
   | { kind: 'insight'; insightId: string }
+)
 
 export type InsightExportResult = { canceled: true } | { canceled: false; fileName: string }
 
@@ -792,6 +875,8 @@ export interface SaveInsightInput {
 }
 
 export interface UpdateInsightHistoryInput {
+  /** Inherited turns are read-only. Only new pairs cross the save boundary. */
+  inherited?: number
   bookId: string
   id: string
   history: ArchivedChatMessage[]
@@ -820,6 +905,7 @@ export interface BookSessionTurn {
 
 /** 当前会话；最近的不同会话另行保留，切换选区不会覆盖它们。 */
 export interface BookSessionRecord {
+  branch?: ConversationBranch
   bookId: string
   conversationId: string
   scope: 'selection' | 'book'
@@ -844,6 +930,7 @@ export interface SaveBookSessionInput {
 }
 
 export interface BookSessionSummary {
+  branch?: ConversationBranch
   conversationId: string
   scope: 'selection' | 'book'
   title: string
@@ -865,6 +952,22 @@ export interface BookSessionSearchResult {
 
 export const MAX_WORKBENCH_BOOKS = 5
 export const MAX_WORKBENCH_TURNS = 200
+export const MAX_ARCHIVE_TURNS = 100
+export interface ConversationBranch {
+  at: number
+  question: string
+  inherited: number
+  /** Remains meaningful after the oldest live turns fall out of retention. */
+  turnId?: string
+}
+export type BranchRequest =
+  | { kind: 'live'; bookId: string; conversationId: string; turnId: string; at: number; evictId: string | null; earlier?: SaveBookSessionInput }
+  | { kind: 'archive'; insightId: string; at: number; question: string; answer: string }
+  | { kind: 'workbench'; id: string; turnId: string; missingBookIds: string[] }
+export type BranchResult =
+  | { kind: 'live'; record: BookSessionRecord }
+  | { kind: 'archive'; record: InsightArchiveRecord }
+  | { kind: 'workbench'; record: WorkbenchRecord }
 export interface WorkbenchTurn {
   id: string
   bookIds: string[]
@@ -879,6 +982,7 @@ export interface WorkbenchTurn {
   durationMs?: number
 }
 export interface WorkbenchInput {
+  inherited?: number
   id: string
   name: string
   bookIds: string[]
@@ -888,6 +992,7 @@ export interface WorkbenchInput {
   persona: PersonaSelection | null
 }
 export interface WorkbenchRecord extends WorkbenchInput {
+  branch?: ConversationBranch
   createdAt: string
   updatedAt: string
 }
@@ -956,6 +1061,7 @@ export interface ReaderApi {
   getRestoredPreferences(): Promise<RestoredPreferences | null>
   acknowledgeRestoredPreferences(token: string): Promise<void>
   listWorkbenches(): Promise<WorkbenchRecord[]>
+  createBranch(input: BranchRequest): Promise<BranchResult>
   listWorkbenchSummaries(): Promise<WorkbenchSummary[]>
   getWorkbench(id: string): Promise<WorkbenchRecord | null>
   createWorkbench(input: { name: string; bookIds: string[] }): Promise<WorkbenchRecord>
@@ -1021,6 +1127,12 @@ export interface ReaderApi {
   getBookNotesIndex(bookId: string): Promise<BookNotesIndex>
   getBookChapterNotes(input: BookChapterNotesInput): Promise<BookChapterNotesPage>
   prepareBookDocument(input: PrepareBookDocumentInput): Promise<BookAnalysisState>
+  readTranslation(input: TranslationQuery | { bookId: string }): Promise<TranslationView | null>
+  editTranslationTerm(input: TranslationTermEdit): Promise<void>
+  previewTranslation(input: TranslationPlan): Promise<TranslationPreview>
+  startTranslation(ticket: string): Promise<void>
+  cancelTranslation(ticket: string): Promise<void>
+  onTranslationProgress(listener: (progress: TranslationProgress) => void): () => void
   cancelBookDocument(bookId: string): Promise<void>
   searchBookDocument(input: { bookId: string; query: string; requestId?: string }): Promise<PreparedDocumentSearch>
   cancelLocalSearch(requestId: string): Promise<void>

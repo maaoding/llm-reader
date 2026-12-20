@@ -5,7 +5,8 @@ import { cleanupE2eWorkspace, createE2eWorkspace, launchReader } from './support
 import { resizeWorkspace } from './support/workspace'
 
 test('keeps persona editing out of the composer and grows drafts without losing them between views', async () => {
-  test.setTimeout(120_000)
+  // Hidden windows may wait a second per frame across the 24 layout checks.
+  test.setTimeout(process.env.LLM_READER_E2E_HIDDEN === '1' ? 360_000 : 120_000)
   const workspace = await createE2eWorkspace('llm-reader-composer-')
   let application: ElectronApplication | undefined
   try {
@@ -131,17 +132,20 @@ test('keeps persona editing out of the composer and grows drafts without losing 
             const textarea = element.querySelector('textarea')!.getBoundingClientRect()
             const web = element.querySelector('[data-testid="web-search-mode"]')!.getBoundingClientRect()
             const persona = element.querySelector('[data-testid="session-persona-trigger"]')!.getBoundingClientRect()
+            const notes = element.querySelector('[data-testid="question-notes-open"]')!.getBoundingClientRect()
             const send = element.querySelector('[data-testid="send-question"]')!.getBoundingClientRect()
             return { overflow: element.scrollWidth - element.clientWidth, sameLine: Math.abs(web.top - send.top),
               marginDelta: Math.abs((web.left - box.left) - (box.right - send.right)),
               toolsBelowText: web.top >= textarea.bottom, personaAfterWeb: persona.left >= web.right,
-              minimumHitArea: Math.min(web.width, web.height, persona.width, persona.height, send.width, send.height) }
+              notesFit: notes.left >= persona.right && notes.right <= send.left && Math.abs(notes.top - send.top) <= 1,
+              minimumHitArea: Math.min(web.width, web.height, persona.width, persona.height, notes.width, notes.height, send.width, send.height) }
           })
           expect(layout.overflow).toBeLessThanOrEqual(1)
           expect(layout.sameLine).toBeLessThanOrEqual(1)
           expect(layout.marginDelta).toBeLessThanOrEqual(1)
           expect(layout.toolsBelowText).toBe(true)
           expect(layout.personaAfterWeb).toBe(true)
+          expect(layout.notesFit).toBe(true)
           expect(layout.minimumHitArea).toBeGreaterThanOrEqual(32)
           await page.screenshot({ path: test.info().outputPath(`composer-${surface}-${width}-${theme}-${scale}.png`), scale: 'css', animations: 'disabled' })
           if (width === 1440 && theme === 'light' && scale === 100) {

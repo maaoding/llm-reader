@@ -1,5 +1,6 @@
 import { isPdfImageRegion, type InsightArchiveRecord, type Passage, type ContextSnapshot } from '@shared/contracts'
 import { copy } from '@shared/copy'
+import { questionNoteMarkdown } from '@shared/question-note-markdown'
 import { webSearchStatus } from '@shared/web-search'
 
 function singleLine(value: string): string {
@@ -78,7 +79,7 @@ export function buildInsightExportDefaultName(bookTitle?: string): string {
   return `${sanitizeExportFileName(title)}-${exportStamp()}.md`
 }
 
-export function buildInsightExportMarkdown(records: ReadonlyArray<InsightArchiveRecord>): string {
+export function buildInsightExportMarkdown(records: ReadonlyArray<InsightArchiveRecord>, includePersonalNotes = false): string {
   const groups = new Map<string, { book: InsightArchiveRecord['book']; insights: InsightArchiveRecord[] }>()
   for (const record of records) {
     const existing = groups.get(record.bookId)
@@ -122,6 +123,8 @@ export function buildInsightExportMarkdown(records: ReadonlyArray<InsightArchive
       lines.push(`**${copy('export.answerLabel')}**`)
       lines.push('')
       lines.push(insight.answer)
+      if (insight.branch?.inherited === 1) lines.push('', blockquote(copy('branch.marker', { number: insight.branch.at })))
+      if (includePersonalNotes) lines.push(...questionNoteMarkdown(insight.context?.personalNotes))
       if (insight.context) for (const passage of insight.context.passages) lines.push(`\n- ${evidenceLine(passage)}`)
       lines.push(...webEvidence(insight.context))
       lines.push('')
@@ -141,8 +144,10 @@ export function buildInsightExportMarkdown(records: ReadonlyArray<InsightArchive
           lines.push(`- ${copy('export.userLabel')}：${question.content}`)
           if (answer?.role === 'assistant') {
             lines.push(`- ${copy('export.assistantLabel')}：${answer.content}`)
+            if (includePersonalNotes) lines.push(...questionNoteMarkdown(answer.context?.personalNotes))
             if (answer.context) for (const passage of answer.context.passages) lines.push(`  - ${evidenceLine(passage)}`)
             lines.push(...webEvidence(answer.context))
+            if (insight.branch?.inherited === turnIndex + 1) lines.push('', blockquote(copy('branch.marker', { number: insight.branch.at })))
           }
           lines.push('')
         }

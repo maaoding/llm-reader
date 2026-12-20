@@ -5,6 +5,7 @@ import { IPC_CHANNELS, type AppCloseResponse, type AppInfo, type LlmEvent } from
 import { copy, setCopyLanguage } from '@shared/copy'
 import { BookImportCoordinator, MAX_BOOK_IMPORT_BATCH } from './book-import-coordinator'
 import type { BookAnalysisService } from './book-analysis'
+import type { TranslationService } from './translation-service'
 import type { BookExtractionRunner } from './book-extraction-runner'
 import { AppError, toPublicError } from './errors'
 import { listSystemFonts } from './fonts'
@@ -29,6 +30,10 @@ import {
   createWorkbenchSchema,
   startBookAnalysisSchema,
   prepareBookDocumentSchema,
+  translationQuerySchema,
+  translationTermEditSchema,
+  translationPlanSchema,
+  translationTicketSchema,
   knowledgeSettingsSchema,
   testKnowledgeSettingsSchema,
   startSemanticIndexSchema,
@@ -54,6 +59,7 @@ import {
   deleteBookSessionSchema,
   sessionTabsSchema,
   insightExportScopeSchema,
+  branchRequestSchema,
   insightHistorySchema,
   insightIdSchema,
   insightArchiveIdsSchema,
@@ -80,6 +86,7 @@ interface IpcDependencies {
   provider: ProviderService
   llm: LlmService
   analysis?: BookAnalysisService
+  translations?: TranslationService
   extractor?: BookExtractionRunner
   knowledge?: KnowledgeSettingsService
   knowledgeHttp?: KnowledgeHttp
@@ -176,7 +183,8 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
   })
   const storageBusy = (): boolean => Boolean(
     (activeCalls.get(dependencies)?.size ?? 0) > 1 || dependencies.bookImporter.isBusy() ||
-    dependencies.llm.isBusy || dependencies.analysis?.isBusy || dependencies.semantic?.isBusy || dependencies.documents?.isBusy
+    dependencies.llm.isBusy || dependencies.analysis?.isBusy || dependencies.translations?.isBusy ||
+    dependencies.semantic?.isBusy || dependencies.documents?.isBusy
   )
   const storage = () => {
     if (!dependencies.storage || !dependencies.database) throw invalidBackup()
@@ -275,6 +283,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
   )
   handle(IPC_CHANNELS.booksDelete, dependencies, (_event, value) => {
     const bookId = parse(bookIdSchema, value)
+    dependencies.translations?.cancelBook(bookId)
     dependencies.analysis?.cancel(bookId)
     dependencies.analysis?.cancelPreparation(bookId)
     dependencies.semantic?.cancel(bookId)
@@ -355,6 +364,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
     dependencies.library.getBookSession(parse(bookIdSchema, value))
   )
   handle(IPC_CHANNELS.workbenchesList, dependencies, () => dependencies.library.listWorkbenches())
+  handle(IPC_CHANNELS.branchCreate, dependencies, (_event, value) => dependencies.library.createBranch(parse(branchRequestSchema, value)))
   handle(IPC_CHANNELS.workbenchesListSummaries, dependencies, () => dependencies.library.listWorkbenchSummaries())
   handle(IPC_CHANNELS.workbenchesGet, dependencies, (_event, value) => dependencies.library.getWorkbench(parse(bookIdSchema, value)))
   handle(IPC_CHANNELS.workbenchesCreate, dependencies, (_event, value) => dependencies.library.createWorkbench(parse(createWorkbenchSchema, value)))
@@ -398,6 +408,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
   handle(IPC_CHANNELS.providerUpdate, dependencies, (_event, value) => {
     const input = parse(updateProviderProfileSchema, value)
     dependencies.analysis?.profileChanged(input.id)
+    dependencies.translations?.profileChanged(input.id)
     return dependencies.provider.updateProfile(input)
   })
   handle(IPC_CHANNELS.providerActivate, dependencies, (_event, value) =>
@@ -406,6 +417,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
   handle(IPC_CHANNELS.providerDelete, dependencies, (_event, value) => {
     const id = parse(providerProfileIdSchema, value)
     dependencies.analysis?.profileChanged(id)
+    dependencies.translations?.profileChanged(id)
     return dependencies.provider.deleteProfile(id)
   })
   handle(IPC_CHANNELS.providerTest, dependencies, () => dependencies.provider.testConnection())
@@ -416,6 +428,17 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
     dependencies.provider.listModels(parse(providerModelListSchema, value))
   )
   handle(IPC_CHANNELS.fontsList, dependencies, () => listSystemFonts())
+  const translations = dependencies.translations
+  if (translations) {
+    handle(IPC_CHANNELS.translationRead, dependencies, (_event, value) => translations.read(parse(translationQuerySchema, value)))
+    handle(IPC_CHANNELS.translationTerm, dependencies, (_event, value) => translations.editTerm(parse(translationTermEditSchema, value)))
+    handle(IPC_CHANNELS.translationPreview, dependencies, (_event, value) => translations.preview(parse(translationPlanSchema, value)))
+    handle(IPC_CHANNELS.translationCancel, dependencies, (_event, value) => translations.cancel(parse(translationTicketSchema, value)))
+    handle(IPC_CHANNELS.translationStart, dependencies, (event, value) =>
+      translations.start(parse(translationTicketSchema, value), (update) => {
+        if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.translationProgress, update)
+      }))
+  }
   if (dependencies.knowledge) {
     const knowledge = dependencies.knowledge
     handle(IPC_CHANNELS.knowledgeGet, dependencies, () => knowledge.get())
@@ -468,6 +491,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
     handle(IPC_CHANNELS.notesChapter, dependencies, (_event, value) => analysis.store.chapterNotes(parse(bookChapterNotesSchema, value)))
     handle(IPC_CHANNELS.documentPrepare, dependencies, (_event, value) => {
       const input = parse(prepareBookDocumentSchema, value)
+      dependencies.translations?.cancelBook(input.bookId)
       dependencies.documents?.cancelPreview()
       const state = analysis.prepare(input)
       dependencies.extractor?.start(state)
@@ -487,6 +511,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): void {
   }
   handle(IPC_CHANNELS.llmStart, dependencies, (event, value) => {
     const request = parse(llmRequestSchema, value)
+    if (request.personalNotes) dependencies.library.verifyQuestionNotes(request)
     if (request.scope === 'visual' && !dependencies.library.listBooks().some((book) => book.id === request.selection.bookId && book.format === 'pdf')) {
       throw new AppError('BOOK_NOT_FOUND', copy('error.bookNotFound'))
     }

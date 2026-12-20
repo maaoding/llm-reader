@@ -2,7 +2,7 @@ import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -644,6 +644,46 @@ describe('LibraryService', () => {
     expect(library.listInsights(secondBook.id)).toEqual([retainedFromOtherBook])
     expect(insightIdSchema.safeParse('not-an-insight-id').success).toBe(false)
     database.close()
+  })
+
+  it('rejects cross-book IDs even in forged saved sessions and archives, without blocking deleted local copies', async () => {
+    const root = makeTemporaryDirectory()
+    const db = new AppDatabase(join(root, 'reader.sqlite3'))
+    try {
+      const library = new LibraryService(db, join(root, 'library'))
+      const seed = async (title: string) => {
+        const path = join(root, title + '.txt')
+        await writeFile(path, title + '\n\n相同摘录', 'utf8')
+        const { book } = await library.importFromPath(path)
+        const { id } = library.saveHighlight({ bookId: book.id, quote: '相同摘录', chapterTitle: '引言', anchor: 'txt:0:4' })
+        const { note, quote } = library.updateHighlight({ bookId: book.id, highlightId: id, note: '相同批注', tags: [] })
+        return { id, bookId: book.id, note, quote }
+      }
+      const first = await seed('甲')
+      const second = await seed('乙')
+      const bookId = first.bookId
+      for (const item of [first, { ...second, bookId }]) {
+        const personalNotes = [item], conversationId = randomUUID(), turnId = randomUUID()
+        const request = { scope: 'book' as const, action: 'ask' as const, bookId, personalNotes, question: '核对',
+          requestId: randomUUID(), conversationId, history: [] }
+        const context = { scope: 'book' as const, selection: null, bookId, personalNotes,
+          passages: [], coverage: { covered: 0, total: 0 }, background: '' }
+        const saved = { question: request.question, answer: '回答', selection: null, model: 'mock', context }
+        library.saveBookSession({ bookId, conversationId, draft: '', scope: 'book', selection: null,
+          turns: [{ ...saved, id: turnId, action: 'ask', actionLabel: '核对', status: 'completed' }] })
+        const { id: insightId } = library.saveInsight({ ...saved, bookId, conversationId })
+        if (item === first) {
+          expect(() => library.verifyQuestionNotes(request)).not.toThrow()
+          library.deleteHighlight(first.id)
+        }
+        expect(() => library.verifyQuestionNotes(request)).toThrow()
+        for (const replayPersonalNotes of [{ turnId }, { insightId }]) {
+          const verify = () => library.verifyQuestionNotes({ ...request, replayPersonalNotes })
+          if (item === first) expect(verify).not.toThrow()
+          else expect(verify).toThrow()
+        }
+      }
+    } finally { db.close() }
   })
 
   it('persists per-book highlights, deduplicates identical anchors and deletes by id', async () => {

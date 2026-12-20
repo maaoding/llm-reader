@@ -920,6 +920,16 @@ test('asks about a scanned PDF image region, resends its crop, and restores its 
     await expect.poll(() => visualRequests.length).toBe(1)
 
     const question = '再看一下图的右侧。'
+    await page.evaluate(async () => {
+      const api = window.readerApi
+      const [book] = await api.listBooks()
+      const item = await api.saveHighlight({ bookId: book.id, chapterTitle: '第 1 页',
+        quote: '读者校对的文字', anchor: 'pdfrect:1:0.1:0.12:0.6:0.23' })
+      await api.updateHighlight({ bookId: book.id, highlightId: item.id, note: '这条判断需要核对', tags: [] })
+    })
+    await page.getByTestId('question-notes-open').click()
+    await page.getByTestId('question-notes-list').getByRole('checkbox').check()
+    await page.getByTestId('question-notes-apply').click()
     await page.getByTestId('followup-input').fill(question)
     await page.getByTestId('followup-input').press('Enter')
     await expect(page.getByTestId('answer-current')).toContainText('已收到图片区域。')
@@ -931,6 +941,12 @@ test('asks about a scanned PDF image region, resends its crop, and restores its 
     ])
     expect(messages.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'user'])
     expect(JSON.stringify(visualRequests[1])).not.toContain('selectedPassageId')
+    expect(JSON.stringify(messages.at(-1))).toContain('读者校对的文字')
+    expect(JSON.stringify(messages.at(-1))).toContain('这条判断需要核对')
+    await expect(page.locator('.answer-sources')).toHaveCount(0)
+    await page.locator('.question-note-snapshot summary').click()
+    await expect(page.locator('.question-note-snapshot')).toContainText('仅作背景')
+    await expect(page.locator('.question-note-snapshot')).toContainText('读者校对的文字')
     await page.getByTestId('answer-regenerate').click()
     await expect(page.getByTestId('answer-current')).toContainText('已收到图片区域。')
     await expect.poll(() => visualRequests.length).toBe(3)
@@ -961,6 +977,7 @@ test('asks about a scanned PDF image region, resends its crop, and restores its 
     await page.getByTestId('followup-input').press('Enter')
     await expect(page.getByTestId('answer-current')).toContainText('已收到图片区域。')
     await expect.poll(() => visualRequests.length).toBe(4)
+    expect(JSON.stringify(visualRequests[3])).not.toContain('读者校对的文字')
 
     await page.getByTestId('workspace-tab-conversation').click()
     await page.getByTestId('nav-archives').click()

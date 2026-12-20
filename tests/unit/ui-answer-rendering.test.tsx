@@ -49,7 +49,7 @@ function workbenchProps(turns: ConversationTurn[]): ComponentProps<typeof Workbe
     books, provider, states: {}, personas: { presets: [], defaultId: null }, webSearchEnabled: false,
     coverCache: {} as ComponentProps<typeof WorkbenchesView>['coverCache'], refresh: vi.fn(async () => undefined), settingsVersion: 0,
     onPrepare: vi.fn(), onNavigate: vi.fn(), onConfigure: vi.fn(), onSavePersonaAs: vi.fn(), onArchiveViewChange: vi.fn(),
-    controller: { records: [record], summaries: [], selectedId: record.id, active: record, activate: vi.fn(), create: vi.fn(), remove: vi.fn(),
+    controller: { records: [record], summaries: [], selectedId: record.id, active: record, activate: vi.fn(), create: vi.fn(), branch: vi.fn(), remove: vi.fn(),
       update: vi.fn(), submit: vi.fn(), cancel: vi.fn(), flush: vi.fn(), beforeClose: vi.fn(), resumeAfterClose: vi.fn(),
       retrySaves: vi.fn(), loading: false, loadError: '', retryLoad: vi.fn(), errors: {}, dirty: [] }
   }
@@ -247,6 +247,20 @@ it('refreshes workbench book identities, deleted sources, language and the lates
   expect(screen.getByTestId('citation-unverified').textContent).toBe(copyIn('en', 'assistant.citationUnverified'))
   expect(view.container.textContent).toContain(copyIn('en', 'workbench.deletedBook'))
   expect(view.container.textContent).toContain(copyIn('en', 'workbench.missingSource'))
+
+  setCopyLanguage('zh')
+  const parent = props.controller.active!
+  const branch: WorkbenchRecord = {
+    ...parent, id: 'branch', bookIds: ['first'], branch: { at: 1, question: parent.turns[0].question, inherited: 1 },
+    turns: [{ ...parent.turns[0], bookIds: ['first', 'second'] }]
+  }
+  view.rerender(<WorkbenchesView {...props} key={branch.id} books={remainingBooks}
+    controller={{ ...props.controller, records: [branch], active: branch, selectedId: branch.id }} />)
+  expect(view.container.textContent).toContain('还可提问 200 轮')
+  fireEvent.click(screen.getAllByTestId('citation-valid')[1])
+  expect(screen.getByTestId('source-preview-text').textContent).toBe('第二本证据')
+  expect(screen.queryByTestId('source-preview-jump')).toBeNull()
+  expect(props.onNavigate).not.toHaveBeenCalled()
 })
 
 it.each(['single', 'workbench'])('does not read uncited %s sources until their details are expanded', (kind) => {

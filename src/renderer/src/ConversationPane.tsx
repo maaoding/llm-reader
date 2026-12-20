@@ -17,6 +17,12 @@ import { WebSources } from './WebSources'
 import { useConversationMarkdown } from './use-conversation-markdown'
 import { ConversationMarkdownTools, ConversationMarkdownFallback } from './ConversationMarkdownActions'
 import type { MarkdownBook } from './conversation-markdown'
+import { QuestionNoteSnapshot, type RegenerateWithNotes } from './QuestionNotes'
+import { useQuestionNotes } from './use-question-notes'
+import { BranchButton } from './BranchButton'
+import { MAX_ARCHIVE_TURNS } from '@shared/contracts'
+import { branchLabel } from '@shared/conversation-branch'
+import type { QuestionNote } from '@shared/contracts'
 
 export function AssistantContextControls({ tab, state, busy, onScope }: { tab?: ConversationTab; state?: BookAnalysisState; busy: boolean; onScope: (scope: 'selection' | 'book') => void }) {
   if (!tab) return null
@@ -75,6 +81,7 @@ const ConversationAnswer = memo(function ConversationAnswer({ turn, model, bookT
   }, [context, onNavigate, turn.selection])
   return <>
     <div className="answer-label"><span><Sparkles size={13} /></span><strong className="answer-model" title={turn.model || model || copy('assistant.modelUnavailable')}>{turn.model || model || copy('assistant.modelUnavailable')}</strong></div>
+    {context?.personalNotes && <QuestionNoteSnapshot notes={context.personalNotes} />}
     {context && !isPdfImageRegion(context.selection) && <DeferredDetails initiallyOpen={sourceOpen} className="answer-sources" summary={copy('analysis.sourceCount', { count: context.passages.length })}>{() => <>
       {context.webSearch && <strong>{copy('webSearch.bookSourcesTitle')}</strong>}
       {context.coverage.total > 0 && <p className="field-hint">{copy('analysis.coverage', context.coverage)}</p>}
@@ -92,7 +99,7 @@ const ConversationAnswer = memo(function ConversationAnswer({ turn, model, bookT
 
 const ConversationTurnCard = memo(function ConversationTurnCard({
   turn, model, bookTitle, isLatest, sourceOpen, uiLanguage, documentTarget, onNavigate,
-  onSave, onRegenerate, onEditQuestion, canRegenerate, onCopy, canCopy
+  onSave, onRegenerate, onEditQuestion, canRegenerate, onCopy, canCopy, branchControl
 }: {
   turn: ConversationTurn
   model: string
@@ -108,6 +115,7 @@ const ConversationTurnCard = memo(function ConversationTurnCard({
   canRegenerate: boolean
   onCopy?: (turnId: string, trigger: HTMLElement) => void
   canCopy: boolean
+  branchControl?: ReactNode
 }): ReactNode {
   return (
     <article className={`conversation-turn is-${turn.status}`} data-turn-id={turn.id}>
@@ -128,6 +136,7 @@ const ConversationTurnCard = memo(function ConversationTurnCard({
                 {onEditQuestion && <button data-testid="answer-edit-question" type="button" onClick={() => onEditQuestion(turn.id)}><PenLine size={13} />{copy('assistant.editQuestion')}</button>}
               </span>
             )}
+            {branchControl}
             {onCopy && <button type="button" data-testid="answer-copy" disabled={!canCopy}
               onClick={(event) => onCopy(turn.id, event.currentTarget)}><Copy size={14} />{copy('conversationMarkdown.copyTurn')}</button>}
             {turn.status === 'completed' && onSave && (
@@ -138,11 +147,13 @@ const ConversationTurnCard = memo(function ConversationTurnCard({
           </footer>
         )}
       </div>
+      {turn.branchPoint && <p className="conversation-branch-marker">{copy('branch.marker', { number: turn.branchPoint.at })}</p>}
     </article>
   )
 })
 
 export function ConversationPane({
+  noteTab, onNotesChange, onBranch,
   markdownBook,
   bookTitle = markdownBook?.title,
   markdownToolsTarget,
@@ -176,6 +187,9 @@ export function ConversationPane({
 }: {
   conversationSelection: ReaderSource | null
   markdownBook?: MarkdownBook
+  noteTab?: ConversationTab
+  onNotesChange?: (notes: QuestionNote[]) => void
+  onBranch?: (tab: ConversationTab, turnId: string, evictId: string | null) => Promise<void>
   bookTitle?: string
   markdownToolsTarget?: HTMLElement | null
   documentTarget?: Document
@@ -189,7 +203,7 @@ export function ConversationPane({
   provider: ProviderSettings
   activeRequestId: string | null
   search?: AnswerSearchOptions
-  onRegenerate?: (turnId: string) => void
+  onRegenerate?: RegenerateWithNotes
   onEditQuestion?: (turnId: string) => void
   canRegenerate?: boolean
   draft: string
@@ -207,6 +221,7 @@ export function ConversationPane({
 }): ReactNode {
   const selectedPassageCount = conversationSelection && !isPdfImageRegion(conversationSelection) ? conversationSelection.passages.length : 0
   const markdown = useConversationMarkdown(markdownBook, turns, activeRequestId)
+  const notes = useQuestionNotes(noteTab, documentTarget, onNotesChange, onSubmit, onRegenerate)
   const latestCopyTurn = useRef(markdown.copyTurn)
   useLayoutEffect(() => { latestCopyTurn.current = markdown.copyTurn }, [markdown.copyTurn])
   const copyTurn = useCallback((turnId: string, trigger: HTMLElement): void => {
@@ -221,6 +236,9 @@ export function ConversationPane({
       {markdownBook && <ConversationMarkdownTools controller={markdown} target={markdownToolsTarget} />}
       {controls}
       <AnswerScroll className="assistant-scroll" turns={turns} search={search} initial={initial} quote={quote}>
+        {noteTab?.branch && <p className="conversation-branch-marker">{branchLabel(noteTab.branch)}
+          {noteTab.kind === 'archive' && <small>{copy('branch.capacity', { inherited: noteTab.branch.inherited,
+            remaining: MAX_ARCHIVE_TURNS - turns.filter((item) => item.status === 'completed').length + noteTab.branch.inherited })}</small>}</p>}
         {!conversationSelection && turns.length === 0 && emptyState}
         {!emptyState && !conversationSelection && turns.length === 0 && scope !== 'book' && (
           <EmptyState icon={<Sparkles size={21} />} title={copy('assistant.emptyTitle')} detail={copy('assistant.emptyDetail')} />
@@ -236,11 +254,13 @@ export function ConversationPane({
         <div className="conversation-list" aria-live="polite">
           {turns.map((turn, index) => {
             const isLatest = index === turns.length - 1
-            const canEdit = isLatest && !activeRequestId
+            const canEdit = isLatest && !activeRequestId && !(noteTab?.kind === 'archive' && index < (noteTab.branch?.inherited ?? 0))
             return <ConversationTurnCard key={turn.id} turn={turn} isLatest={isLatest} model={provider.model} bookTitle={bookTitle}
               uiLanguage={uiLanguage} documentTarget={documentTarget} sourceOpen={!!initial?.sourceOpen && initial.turnId === turn.id}
               onNavigate={onNavigate} onSave={showSave ? onSave : undefined}
-              onRegenerate={canEdit ? onRegenerate : undefined} onEditQuestion={canEdit ? onEditQuestion : undefined}
+              branchControl={noteTab && onBranch && turn.status === 'completed' &&
+                <BranchButton index={index} source={{ tab: noteTab, create: onBranch }} disabled={!!activeRequestId} />}
+              onRegenerate={canEdit && onRegenerate ? notes.regenerate : undefined} onEditQuestion={canEdit ? onEditQuestion : undefined}
               canRegenerate={canEdit && canRegenerate} onCopy={markdownBook ? copyTurn : undefined}
               canCopy={markdown.canCopyTurn(turn)} />
           })}
@@ -249,8 +269,8 @@ export function ConversationPane({
       {turns.at(-1)?.status === 'completed' && completionHint}
       <AssistantComposer inputRef={followupRef} draft={draft} onDraftChange={onDraftChange}
         placeholder={scope === 'book' ? copy('analysis.bookQuestion') : conversationSelection ? (turns.length ? copy('assistant.placeholderFollowup') : copy('assistant.placeholderFirst')) : copy('assistant.placeholderNoSelection')}
-        heading={scopeControls} controls={composerControls} blockedReason={blockedReason} resolveLabel={resolveLabel} onResolve={onResolve}
-        canAsk={canAsk} busy={Boolean(activeRequestId)} onSubmit={onSubmit} onCancel={onCancel} />
+        heading={scopeControls} controls={<>{composerControls}{notes.control}</>} blockedReason={blockedReason} resolveLabel={resolveLabel} onResolve={onResolve}
+        canAsk={canAsk} busy={Boolean(activeRequestId)} onSubmit={notes.submit} onCancel={onCancel} />
       {markdownBook && <ConversationMarkdownFallback controller={markdown} documentTarget={documentTarget} />}
     </>
   )

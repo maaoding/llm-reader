@@ -1,11 +1,132 @@
 # LLM Reader copy (English)
 
+## Personal notes
+
+| key | text |
+| --- | --- |
+| questionNotes.title | Personal notes |
+| questionNotes.open | Attach personal notes |
+| questionNotes.selected | {count} selected |
+| questionNotes.snapshot | Personal notes for this turn · {count} |
+| questionNotes.quote | Excerpt |
+| questionNotes.hint | Only the answering model receives these pairs for this turn. Text repeated in an answer may appear in later conversations and retrieval planning. |
+| questionNotes.background | Excerpts may have been edited. Check this turn’s sources for evidence. |
+| questionNotes.filter | Search notes, excerpts or tags |
+| questionNotes.empty | No notes yet. Add a note to an excerpt in this book and save it. |
+| questionNotes.noMatch | No matching notes |
+| questionNotes.only | Selected only |
+| questionNotes.clear | Clear selection |
+| questionNotes.tooLong | This turn is too long. Select fewer notes or shorten the question. |
+| questionNotes.changed | Selected notes have changed. Review them before sending. |
+| questionNotes.missing | Cleared or deleted |
+| questionNotes.modified | Edited |
+| questionNotes.was | Previously used |
+| questionNotes.now | Current version |
+| questionNotes.keep | Use saved copies |
+| questionNotes.reselect | Choose again |
+| questionNotes.regen | Regenerate with selection |
+| questionNotes.cancel | Cancel |
+| questionNotes.failed | Could not load notes. Try again. |
+| questionNotes.include | Include personal notes and their excerpts |
+| questionNotes.exportTitle | Export Markdown |
+| questionNotes.exportHint | Only saved copies from each turn are included. Quotations and paraphrases in the conversation remain even when this is off. |
+
+## Conversation branches
+
+| key | text |
+| --- | --- |
+| branch.title | Conversation branches |
+| branch.action | Branch from here |
+| branch.label | Branch at turn {number} · {question} |
+| branch.marker | Branched at turn {number} |
+| branch.confirm | Create independent branch |
+| branch.hint | Keep the discussion and its sources through this answer. Later turns and unsent drafts stay in the original. |
+| branch.range | Turns {first} to {last} are available. {count} turns lack independent sources or have incomplete records. Only saved content will be kept. |
+| branch.evict | Recent conversations are full. The new branch will replace this older record: {title} |
+| branch.missing | Deleted books with saved excerpts: {titles} |
+| branch.remaining | Use remaining books |
+| branch.empty | All books were deleted. Keep the history and choose books before asking. |
+| branch.failed | Could not create the branch. Check that the original still exists and changes have been saved. |
+| branch.limit | This archive has reached 100 turns. Branch from a completed answer to continue. |
+| branch.capacity | {inherited} inherited turns · {remaining} new turns left |
+| branch.incomplete | This record has no source location. Choose a new scope. |
+
+## Translation
+
+| key | text |
+| --- | --- |
+| translation.title | Translation |
+| translation.invalidRange | Check that the start and end are within this document. |
+| translation.changed | The text, model or translation task changed. Review the range again. |
+| translation.duplicate | This term already exists. Edit the existing entry. |
+| translation.error | Could not read or save the translation. Try again. |
+| translation.prepareText | Prepare the text locally first. Translation sends only the confirmed material. Notes and indexing are optional. |
+| translation.preparePdf | Prepare the PDF text first. Parsing may send the full file and OCR may process every page. Charges may apply. The translation range does not limit preparation. |
+| translation.setup | Range and model |
+| translation.scope | Range |
+| translation.chapter | Chapter |
+| translation.pages | Pages |
+| translation.paragraphs | Paragraphs |
+| translation.from | From |
+| translation.to | To |
+| translation.pagesTotal | {count} pages |
+| translation.paragraphsTotal | {count} body paragraphs |
+| translation.target | Target language |
+| translation.defaultTarget | English |
+| translation.model | Translation model |
+| translation.configure | Configure model |
+| translation.apply | View range |
+| translation.view | Reading mode |
+| translation.bilingual | Bilingual |
+| translation.original | Original |
+| translation.translated | Translation |
+| translation.ocr | OCR text may include whole pages. Check the end of each page. |
+| translation.extracted | Extracted PDF text |
+| translation.excluded | Excluded {count} passages with unclear or overlapping page boundaries. |
+| translation.empty | No translatable text in this range. |
+| translation.paragraph | Paragraph {number} |
+| translation.heading | Heading |
+| translation.pageRange | Pages {from}–{to} |
+| translation.page | View PDF page |
+| translation.return | Return to translation |
+| translation.progress | Headings {titles}/{allTitles} · Body {body}/{allBody} |
+| translation.action | Task |
+| translation.remaining | Translate missing ({count}) |
+| translation.failed | Retry failed ({count}) |
+| translation.selected | Retranslate selected ({count}) |
+| translation.all | Retranslate entire range ({count}) |
+| translation.mix | Saved translations are kept. Styles may vary by model. Retranslate the range for consistency. |
+| translation.preview | Review before sending |
+| translation.disclosure | Send the following {count} passages and their listed terms to {service}, one at a time. Model {model} will translate into {target}. Charges may apply. |
+| translation.replace | Retranslate the entire range. Only successful translations replace saved text. |
+| translation.confirm | Confirm and translate |
+| translation.pause | Pause |
+| translation.paused | Paused. Successful translations have been saved. |
+| translation.working | Translating. Closing this panel pauses the task. |
+| translation.missing | Not translated |
+| translation.failure | No valid translation. Retry failed passages separately. |
+| translation.retained | Retranslation failed. Showing the last translation. |
+| translation.details | {model} · Prompt v{version} |
+| translation.noTerms | No terms applied to this passage. |
+| translation.outdated | Glossary changed · Select for retranslation |
+| translation.glossary | Glossary |
+| translation.termScope | Applies only to {target} in this document. Saving flags affected passages without translating them. |
+| translation.sourceTerm | Source term |
+| translation.targetTerm | Preferred translation |
+| translation.addTerm | Add term |
+| translation.saveTerm | Save changes |
+| translation.editTerm | Edit |
+| translation.deleteTerm | Delete |
+| translation.cancel | Cancel |
+| translation.close | Close translation |
+| translation.loading | Reading prepared text… |
+
 ## Library backup
 
 | key | text |
 | --- | --- |
 | backup.title | Backup and restore |
-| backup.hint | Backups include books, reading positions, excerpts, conversations, collections, notes, and reading preferences. Service configurations, keys, and authentication headers are excluded. |
+| backup.hint | Backups include books, reading positions, excerpts, conversations, collections, notes, translations, glossaries, and reading preferences. Service configurations, keys, and authentication headers are excluded. |
 | backup.savedOnly | Your reading position and drafts are saved and current answers are stopped before continuing. Pause book preparation tasks first. |
 | backup.saveSettings | Save or discard unsaved changes in settings first. |
 | backup.create | Back up library |
@@ -818,7 +939,7 @@
 | library.readFailed | Could not read the local library. |
 | library.deleteBook | Delete this book |
 | library.deleteQuestion | Delete “{title}”? |
-| library.deleteDetail | Its extracts and single-book archived answers are deleted too and cannot be recovered. |
+| library.deleteDetail | This also permanently deletes its reading position, extracts, prepared text, notes, index, translations, glossaries, single-book conversations, and archived answers. |
 | library.deletedToast | Deleted “{title}”. |
 | library.alreadyRemoved | This book is no longer in the library. |
 | library.deleteFailed | Could not delete the book. |

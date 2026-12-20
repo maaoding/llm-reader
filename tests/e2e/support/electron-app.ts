@@ -26,9 +26,12 @@ export async function launchReader(options: LaunchReaderOptions): Promise<{
   page: Page
 }> {
   const executablePath = process.env.LLM_READER_E2E_EXECUTABLE
+  const hidden = process.env.LLM_READER_E2E_HIDDEN === '1'
+  if (hidden && executablePath) throw new Error('Hidden tests only support the local build')
+  const entry = hidden ? ['--noerrdialogs', '--user-data-dir=' + options.userData, 'tests/e2e/support/hidden-app.mjs'] : ['.']
   const application = await electron.launch({
     ...(executablePath ? { executablePath } : {}),
-    args: [...(options.fixedDeviceScale ? ['--force-device-scale-factor=1'] : []), ...(executablePath ? [] : ['.'])],
+    args: [...(options.fixedDeviceScale ? ['--force-device-scale-factor=1'] : []), ...(executablePath ? [] : entry)],
     env: {
       ...process.env,
       ...options.env,
@@ -45,7 +48,11 @@ export async function launchReader(options: LaunchReaderOptions): Promise<{
         safeStorage.setUsePlainTextEncryption(true)
       })
     }
-    return { application, page: await application.firstWindow() }
+    const page = await application.firstWindow()
+    if (hidden && await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible()))) {
+      throw new Error('The hidden test window was unexpectedly displayed')
+    }
+    return { application, page }
   } catch (error) {
     // The caller cannot own the process until launchReader returns successfully.
     await disposeReader(application)

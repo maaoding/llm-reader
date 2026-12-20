@@ -30,8 +30,8 @@ describe('independent multi-book workbenches', () => {
       const first = book(db, '第一本'), second = book(db, '第二本')
       const session = { bookId: first, conversationId: randomUUID(), scope: 'book' as const, selection: null, draft: '单书草稿', turns: [], updatedAt: '2026-01-01' }
       db.upsertBookSession(session)
-      db.connection.exec('DROP TABLE workbench_books; DROP TABLE workbenches')
       removeHighlightMetadataSchema(db)
+      db.connection.exec('DROP TABLE workbench_books; DROP TABLE workbenches')
       const workbenchVersion = migrations.findIndex((sql) => sql.includes('CREATE TABLE IF NOT EXISTS workbenches')) + 1
       db.connection.prepare('DELETE FROM schema_migrations WHERE version >= ?').run(workbenchVersion)
       db.close(); db = new AppDatabase(path)

@@ -24,7 +24,7 @@ interface ConversationRequestOptions {
 
 function applyEvent(turn: ConversationTurn, event: LlmEvent): ConversationTurn {
   if (turn.requestId !== event.requestId) return turn
-  if (event.type === 'context') return { ...turn, context: event.context, webSearchPhase: undefined }
+  if (event.type === 'context') return { ...turn, replacing: undefined, context: event.context, webSearchPhase: undefined }
   if (event.type === 'webSearch') return { ...turn, webSearchPhase: event.phase }
   if (event.type === 'delta') return { ...turn, answer: turn.answer + event.delta }
   if (event.type === 'usage') return { ...turn, usage: event.usage }
@@ -34,7 +34,7 @@ function applyEvent(turn: ConversationTurn, event: LlmEvent): ConversationTurn {
     status: 'completed',
     ...(turn.startedAt === undefined ? {} : { durationMs: Math.max(0, Date.now() - turn.startedAt) })
   }
-  return { ...turn, status: 'error', error: event.message }
+  return turn.replacing ? { ...turn.replacing, error: event.message } : { ...turn, status: 'error', error: event.message }
 }
 
 /** Owns queue capacity and request lifetimes. Removing a request also removes
@@ -66,7 +66,11 @@ export function useConversationRequests({
         const message = readableError(error, copy('error.requestStartFailed'))
         updateConversationTab(next.tabId, (current) => ({
           ...current,
-          turns: current.turns.map((turn) => turn.requestId === requestId ? { ...turn, status: 'error', error: message } : turn)
+          ...(next.request.personalNotes && !next.request.replayPersonalNotes && !current.draft ? {
+            draft: next.request.question, draftNotes: next.request.personalNotes
+          } : {}),
+          turns: current.turns.map((turn) => turn.requestId !== requestId ? turn
+            : turn.replacing ? { ...turn.replacing, error: message } : { ...turn, status: 'error', error: message })
         }))
         pump()
         reportProviderResult(next.providerRevision, message, activeRef.current.size + pendingRef.current.length)
@@ -97,7 +101,7 @@ export function useConversationRequests({
       updateConversationTab(request.tabId, (tab) => ({
         ...tab,
         turns: tab.turns.map((turn) => turn.requestId === request.request.requestId
-          ? { ...turn, status: 'error', error: turn.answer ? copy('assistant.cancelledPartial') : copy('assistant.cancelledEmpty') }
+          ? turn.replacing ?? { ...turn, status: 'error', error: turn.answer ? copy('assistant.cancelledPartial') : copy('assistant.cancelledEmpty') }
           : turn)
       }))
     }

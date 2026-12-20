@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { MAX_SESSION_TABS, type BookRecord, type PersonaSelection, type PersonaSettings, type ReaderApi, type SessionTabsState } from '@shared/contracts'
+import { MAX_SESSION_TABS, MAX_SESSION_TURNS, type BookRecord, type PersonaSelection, type PersonaSettings, type ReaderApi, type SessionTabsState } from '@shared/contracts'
+import { copy } from '@shared/copy'
 import { defaultPersona } from './assistant-personas'
 import { createArchiveTab, createLiveTab, historyFromTurns, sameSession, savedSessionFields, sessionPayload, sessionSnapshot, streamingRequestId, type ConversationTab, type ConversationTurn, type SessionSnapshot } from './conversation-session'
 import { PendingSaves } from './pending-saves'
@@ -54,6 +55,9 @@ export function useConversationSessions({
     commitConversationTabs((current) => current.map((tab) => {
       if (tab.id !== tabId) return tab
       const next = updater(tab)
+      if (next.conversationId !== tab.conversationId) return {
+        ...next, draftNotes: undefined, branch: next.branch === tab.branch ? undefined : next.branch
+      }
       if (!restoredSessionTabsRef.current && tab.kind === 'archive' && next.draft !== tab.draft) editedArchiveDraftsRef.current.add(tab.id)
       return next
     }))
@@ -265,9 +269,10 @@ export function useConversationSessions({
 
   const persistArchiveHistory = useCallback(async (bookId: string, insightId: string, sessionTurns: ConversationTurn[], persona: PersonaSelection | null, webSearch?: 'off' | 'auto'): Promise<void> => {
     if (deletingBooksRef.current.has(bookId) || deletingInsightsRef.current.has(insightId)) return
-    const history = historyFromTurns(sessionTurns)
-    if (history.length < 2) return
-    await archiveSaves.save(insightId, { bookId, id: insightId, history, persona, ...(webSearch ? { webSearch } : {}) })
+    const inherited = conversationTabsRef.current.find((tab) => tab.insightId === insightId)?.branch?.inherited ?? 0
+    const history = historyFromTurns(sessionTurns.slice(inherited))
+    if (!inherited && history.length < 2) return
+    await archiveSaves.save(insightId, { bookId, id: insightId, history, persona, ...(inherited ? { inherited } : {}), ...(webSearch ? { webSearch } : {}) })
   }, [archiveSaves, deletingBooksRef, deletingInsightsRef])
 
   const flushSessionSaves = useCallback(async (): Promise<boolean> => {
@@ -388,10 +393,46 @@ export function useConversationSessions({
   const retrySessionRestoration = (bookId: string): void => setFailedSessionLoads((current) => current.filter((id) => id !== bookId))
   const markArchiveOpened = useCallback((insightId: string) => { closedSessionTabsDuringRestoreRef.current.delete(`archive-${insightId}`) }, [])
 
+  const createTabBranch = async (tab: ConversationTab, turnId: string, evictId: string | null): Promise<void> => {
+    const current = () => !closingRef.current && !deletingBooksRef.current.has(tab.bookId) &&
+      !(tab.insightId && deletingInsightsRef.current.has(tab.insightId)) && conversationTabsRef.current.includes(tab)
+    const index = tab.turns.findIndex((turn) => turn.id === turnId)
+    const selected = tab.turns[index]
+    if (!current() || sessionTransitionsRef.current.has(tab.id) || streamingRequestId(tab) || selected?.status !== 'completed') {
+      throw new Error(copy('branch.failed'))
+    }
+    setSessionChanging(tab.id, true)
+    try {
+      if (tab.kind === 'live') {
+        await persistLiveSession(tab)
+        if (!current()) throw new Error(copy('branch.failed'))
+        const earlier = tab.turns.length > MAX_SESSION_TURNS
+          ? sessionPayload(sessionSnapshot({ ...tab, draft: '', turns: tab.turns.slice(0, index + 1) })) : undefined
+        const result = await window.readerApi.createBranch({ kind: 'live', bookId: tab.bookId, conversationId: tab.conversationId,
+          turnId, at: index + 1, evictId, earlier })
+        if (result.kind !== 'live' || !current()) throw new Error(copy('branch.failed'))
+        updateConversationTab(tab.id, (existing) => ({ ...existing, ...savedSessionFields(result.record) }))
+        focusConversationTab(tab.id)
+      } else if (tab.insightId) {
+        await persistArchiveHistory(tab.bookId, tab.insightId, tab.turns, tab.persona, tab.webSearch)
+        await persistSessionTabs()
+        if (!current()) throw new Error(copy('branch.failed'))
+        const result = await window.readerApi.createBranch({ kind: 'archive', insightId: tab.insightId,
+          at: tab.turns.slice(0, index + 1).filter((turn) => turn.status === 'completed').length,
+          question: selected.question, answer: selected.answer })
+        if (result.kind !== 'archive' || !current()) throw new Error(copy('branch.failed'))
+        const child = createArchiveTab(result.record)
+        markArchiveOpened(result.record.id)
+        commitConversationTabs((items) => [...items, child])
+        focusConversationTab(child.id)
+      }
+    } finally { setSessionChanging(tab.id, false) }
+  }
+
   return {
     conversationTabs, conversationTabsRef, activeTabId, activeTabIdRef,
     commitConversationTabs, updateConversationTab, focusConversationTab,
-    ensureLiveTab, removeConversationTabsForBook, visibleSessionTabs, markArchiveOpened,
+    ensureLiveTab, removeConversationTabsForBook, visibleSessionTabs, markArchiveOpened, createTabBranch,
     loadedSessions, loadedSessionsRef, failedSessionLoads, retrySessionRestoration,
     sessionTabsRestoreState, sessionTabsRestoreError, retryTabRestoration,
     sessionSaves, tabSaves, archiveSaves, sessionTransitionsRef, changingSessions, setSessionChanging,

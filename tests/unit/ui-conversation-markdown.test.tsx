@@ -33,6 +33,33 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('uses the same note-free text for a failed copy and its file fallback, and resets consent per export', async () => {
+  const turn = makeTurn('回答中的转述')
+  turn.context = { scope: 'book', bookId: 'id', selection: null, passages: [], coverage: { covered: 0, total: 0 }, background: '',
+    personalNotes: [{ bookId: 'id', id: 'h', note: '批注副本', quote: '配对摘录' }] }
+  render(<View turns={[turn]} />)
+  copyMarkdown.mockRejectedValueOnce(new Error('copy failed'))
+  fireEvent.click(screen.getByTestId('copy-one'))
+  fireEvent.click(await screen.findByTestId('conversation-markdown-save'))
+  await screen.findByTestId('conversation-markdown-status')
+  const copied = copyMarkdown.mock.calls[0][0]
+  expect(copied).toContain('回答中的转述')
+  expect(copied).not.toContain('批注副本')
+  expect(exportMarkdown.mock.calls[0][0].markdown).toBe(copied)
+  fireEvent.click(screen.getByTestId('conversation-copy'))
+  await waitFor(() => expect(screen.getByTestId('conversation-markdown-status').textContent).toContain('已复制'))
+  expect(copyMarkdown.mock.calls[1][0]).toContain('回答中的转述')
+  expect(copyMarkdown.mock.calls[1][0]).not.toContain('批注副本')
+  expect(copyMarkdown.mock.calls[1][0]).not.toContain('配对摘录')
+  fireEvent.click(screen.getByTestId('conversation-export'))
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }))
+  await waitFor(() => expect(exportMarkdown.mock.calls[1][0].markdown).toContain('批注副本'))
+  await waitFor(() => expect(screen.getByTestId('conversation-export').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByTestId('conversation-export'))
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+})
+
 it('places accessible icon actions in the header target while keeping feedback in the conversation', async () => {
   const header = document.createElement('header')
   document.body.append(header)

@@ -10,6 +10,7 @@ import { AppDatabase } from './database'
 import { ElectronKeyProtector } from './electron-key-protector'
 import { registerIpcHandlers, unregisterIpcHandlers } from './ipc'
 import { LibraryService } from './library-service'
+import { TranslationService } from './translation-service'
 import { LlmService } from './llm-service'
 import { ProviderService } from './provider-service'
 import { ProfileSecretStore } from './secret-store'
@@ -43,6 +44,7 @@ let library: LibraryService | undefined
 let provider: ProviderService | undefined
 let bookImporter: BookImportCoordinator | undefined
 let analysis: BookAnalysisService | undefined
+let translations: TranslationService | undefined
 let extractor: BookExtractionRunner | undefined
 let knowledge: KnowledgeSettingsService | undefined
 let knowledgeHttp: KnowledgeHttp | undefined
@@ -63,6 +65,7 @@ async function openWindow(): Promise<void> {
   const created = createMainWindow()
   created.window.once('closed', () => {
     llm?.cancelAll()
+    translations?.dispose()
     analysis?.dispose()
     extractor?.cancel()
     semantic?.dispose()
@@ -98,6 +101,7 @@ async function openWindow(): Promise<void> {
     provider,
     llm,
     analysis,
+    translations,
     extractor,
     knowledge, knowledgeHttp, semantic, documents,
     readingWindow: created.readingWindow,
@@ -124,6 +128,7 @@ async function initialize(): Promise<void> {
   )
   llm = new LlmService(provider, fetch, app.getVersion())
   analysis = new BookAnalysisService(new BookContextStore(database), provider, llm)
+  translations = new TranslationService(analysis.store, provider, llm)
   knowledge = new KnowledgeSettingsService(database, new ElectronKeyProtector())
   knowledgeHttp = new KnowledgeHttp(fetch, app.getVersion())
   analysis.rerank = new RerankService(knowledge, knowledgeHttp)
@@ -177,6 +182,7 @@ app.on('will-quit', () => {
   bookImporter?.dispose()
   bookImporter = undefined
   llm?.cancelAll()
+  translations?.dispose()
   analysis?.dispose()
   extractor?.dispose()
   semantic?.dispose()

@@ -8,8 +8,10 @@ import { validateDocument } from '@shared/document-structure'
 import { OCR_IMAGE_PATTERN, OCR_MAX_IMAGE_DATA_URL, OCR_MAX_PAGE_CHARACTERS, OCR_MAX_PAGES } from '@shared/vision-ocr'
 import { validPdfImageRegion, PDF_REGION_IMAGE_MAX_DATA_URL, PDF_REGION_IMAGE_PATTERN } from '@shared/pdf-image-region'
 import { CONVERSATION_COPY_MAX_LENGTH, CONVERSATION_EXPORT_MAX_LENGTH, HIGHLIGHT_EXPORT_MAX_COUNT } from '@shared/contracts'
-import { normalizeHighlightTags, validHighlightNote, validHighlightTags } from '@shared/highlight-tags'
+import { HIGHLIGHT_NOTE_MAX_LENGTH, normalizeHighlightTags, validHighlightNote, validHighlightTags } from '@shared/highlight-tags'
 import { parseOcrRegionAnchor } from '@shared/ocr-reading'
+import { MAX_QUESTION_NOTES, notesFit } from '@shared/question-notes'
+import { MAX_ARCHIVE_TURNS } from '@shared/contracts'
 
 const shortText = (maximum: number) => z.string().trim().min(1).max(maximum)
 const sourceAnchorSchema = shortText(16_384).refine((anchor) =>
@@ -184,7 +186,14 @@ export const webSearchRecordSchema = z.object({
   record.sources.every((source) => webSourceUrlSchema.safeParse(source.url).success) &&
   record.sources.reduce((sum, source) => sum + Array.from(source.excerpt).length, 0) <= 5_000, copy('error.invalidInput'))
 
+const questionNotesSchema = z.array(z.object({
+  id: idSchema, bookId: idSchema, quote: z.string().min(1).max(20_000),
+  note: z.string().max(HIGHLIGHT_NOTE_MAX_LENGTH).refine((value) => !!value.trim() && validHighlightNote(value))
+}).strict()).min(1).max(MAX_QUESTION_NOTES).refine((notes) =>
+  new Set(notes.map(({ id }) => id)).size === notes.length && notesFit(notes, ''))
+
 export const contextSnapshotSchema = z.object({
+  personalNotes: questionNotesSchema.optional(),
   scope: z.enum(['selection', 'book', 'books']),
   bookId: idSchema,
   books: z.array(z.object({ id: idSchema, title: z.string().max(1_000) }).strict()).min(1).max(MAX_WORKBENCH_BOOKS).optional(),
@@ -206,6 +215,9 @@ export const contextSnapshotSchema = z.object({
     totalTokens: z.number().int().nonnegative().optional()
   }).optional()
 }).superRefine((snapshot, context) => {
+  if (snapshot.personalNotes && (snapshot.scope === 'books' || snapshot.personalNotes.some((note) => note.bookId !== snapshot.bookId))) {
+    context.addIssue({ code: 'custom', message: copy('validation.contextMismatch') })
+  }
   if (snapshot.scope === 'books' && (!snapshot.books || new Set(snapshot.books.map((book) => book.id)).size !== snapshot.books.length ||
       snapshot.bookId !== snapshot.books[0]?.id || snapshot.passages.some((passage) => !snapshot.books?.some((book) => book.id === passage.bookId)))) {
     context.addIssue({ code: 'custom', message: copy('validation.contextSource') })
@@ -246,19 +258,22 @@ export const archivedMessageSchema = z.object({
 })
 
 export const insightHistorySchema = z.object({
+  inherited: z.number().int().positive().optional(),
   bookId: idSchema,
   id: idSchema,
-  history: z.array(archivedMessageSchema).min(2).max(200),
+  history: z.array(archivedMessageSchema).max(MAX_ARCHIVE_TURNS * 2),
   persona: personaSelectionSchema.nullable().optional(),
   webSearch: z.enum(['off', 'auto']).optional()
-}).refine((input) => input.history.every((message) => !message.context || (message.context.scope !== 'books' && message.context.bookId === input.bookId)), {
+}).refine((input) => (input.inherited || input.history.length >= 2) && input.history.length % 2 === 0 &&
+  input.history.every((message, index) => message.role === (index % 2 ? 'assistant' : 'user') &&
+    (!message.context || (message.context.scope !== 'books' && message.context.bookId === input.bookId))), {
   message: copy('validation.archiveHistory'), path: ['history']
 })
 
 export const insightExportScopeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('all') }),
-  z.object({ kind: z.literal('book'), bookId: idSchema }),
-  z.object({ kind: z.literal('insight'), insightId: idSchema })
+  z.object({ kind: z.literal('all'), includePersonalNotes: z.boolean().optional() }),
+  z.object({ kind: z.literal('book'), bookId: idSchema, includePersonalNotes: z.boolean().optional() }),
+  z.object({ kind: z.literal('insight'), insightId: idSchema, includePersonalNotes: z.boolean().optional() })
 ])
 
 // 每个会话的轮次上限与渲染层一致。
@@ -295,7 +310,8 @@ export const bookSessionSchema = z.object({
 }).strict().refine((session) => (
   (session.scope === 'selection') === Boolean(session.selection)
   && (!session.selection || session.selection.bookId === session.bookId)
-  && session.turns.every((turn) => !turn.context || (turn.context.scope !== 'books' && turn.context.bookId === session.bookId))
+  && session.turns.every((turn) => (!turn.selection || turn.selection.bookId === session.bookId) &&
+    (!turn.context || (turn.context.scope !== 'books' && turn.context.bookId === session.bookId)))
 ), { message: copy('validation.archiveSelection'), path: ['selection', 'bookId'] })
 
 // 打开的会话标签列表：归档标签必须带 insightId，激活下标必须落在列表范围内。
@@ -337,6 +353,26 @@ const providerBaseUrlSchema = z
     }, copy('validation.httpUrl'))
 
 export const providerProfileIdSchema = z.string().trim().min(1).max(128).regex(/^[\w-]+$/u)
+const translationText = (length: number) => z.string().trim().min(1).max(length).refine((value) => !/\p{Cc}/u.test(value))
+const translationTerm = z.object({ source: translationText(200), translation: translationText(300) }).strict()
+const translationIdentity = { bookId: idSchema, target: translationText(64) }
+export const translationRange = z.union([
+  z.object({ kind: z.literal('chapter'), nodeId: structureId }).strict(),
+  z.object({ kind: z.enum(['pages', 'paragraphs']), from: z.number().int().positive(), to: z.number().int().max(100_000) })
+    .strict().refine(({ from, to }) => from <= to)
+])
+export const translationQuerySchema = z.union([
+  z.object({ ...translationIdentity, range: translationRange.optional() }).strict(),
+  z.object({ bookId: idSchema }).strict()
+])
+export const translationTermEditSchema = z.object({
+  ...translationIdentity, before: translationTerm.nullable(), after: translationTerm.nullable()
+}).strict().refine(({ before, after }) => Boolean(before || after))
+export const translationPlanSchema = z.object({
+  ...translationIdentity, range: translationRange, revision: z.string().regex(/^[a-f0-9]{64}$/u), profileId: providerProfileIdSchema,
+  mode: z.enum(['remaining', 'failed', 'all', 'selected']), ids: z.array(structureId).min(1).max(100_000).optional()
+}).strict().refine(({ mode, ids }) => mode === 'selected' ? ids && new Set(ids).size === ids.length : !ids)
+export const translationTicketSchema = z.uuid({ version: 'v4' })
 
 const providerProfileFields = {
   ...requestSettingsFields,
@@ -376,6 +412,8 @@ export const providerModelListSchema = z.object({
 })
 
 const llmRequestBase = {
+    personalNotes: questionNotesSchema.optional(),
+    replayPersonalNotes: z.union([z.object({ turnId: idSchema }).strict(), z.object({ insightId: idSchema }).strict()]).optional(),
     conversationId: z.uuid({ version: 'v4' }),
     requestId: z.string().min(1).max(128).regex(/^[\w.-]+$/u),
     action: z.enum(['explain', 'context', 'ask']),
@@ -402,6 +440,13 @@ export const llmRequestSchema = z.union([
     imageDataUrl: z.string().max(PDF_REGION_IMAGE_MAX_DATA_URL).regex(PDF_REGION_IMAGE_PATTERN) }).strict(),
   z.object({ ...llmRequestBase, scope: z.literal('book'), bookId: idSchema })
 ])
+  .refine((request) => {
+    if (!request.personalNotes) return !request.replayPersonalNotes
+    if (request.scope === 'books') return false
+    const bookId = request.scope === 'book' ? request.bookId : request.selection.bookId
+    return request.personalNotes.every((note) => note.bookId === bookId) &&
+      notesFit(request.personalNotes, request.question, request.persona, request.scope === 'book' ? null : request.selection)
+  }, { message: copy('validation.contextMismatch') })
   .refine((request) => request.action !== 'ask' || request.question.trim().length > 0, {
     message: copy('validation.question'),
     path: ['question']
@@ -409,6 +454,7 @@ export const llmRequestSchema = z.union([
 
 export const createWorkbenchSchema = z.object({ name: z.string().trim().min(1).max(120), bookIds: workbenchBookIds }).strict()
 export const workbenchSchema = createWorkbenchSchema.extend({
+  inherited: z.number().int().positive().optional(),
   id: z.uuid({ version: 'v4' }),
   draft: z.string().max(2_000),
   webSearch: z.enum(['off', 'auto']),
@@ -430,6 +476,14 @@ export const workbenchSchema = createWorkbenchSchema.extend({
 }).strict().refine((value) => new Set(value.turns.map((turn) => turn.id)).size === value.turns.length)
 
 export const requestIdSchema = z.string().min(1).max(128).regex(/^[\w.-]+$/u)
+
+export const branchRequestSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('live'), bookId: idSchema, conversationId: idSchema, turnId: idSchema,
+    at: z.number().int().positive(), evictId: idSchema.nullable(), earlier: bookSessionSchema.optional() }).strict(),
+  z.object({ kind: z.literal('archive'), insightId: idSchema, at: z.number().int().positive(),
+    question: z.string().max(20_000), answer: z.string().min(1).max(MAX_ANSWER_LENGTH) }).strict(),
+  z.object({ kind: z.literal('workbench'), id: idSchema, turnId: idSchema, missingBookIds: workbenchBookIds }).strict()
+])
 
 /** Only plain HTTP(S) addresses can be opened externally; the main process also re-checks recorded sources. */
 export const webSourceUrlSchema = z.string().trim().min(1).max(2_048).refine((value) => {

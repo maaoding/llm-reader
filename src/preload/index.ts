@@ -14,6 +14,7 @@ export const readerApi: ReaderApi = {
   getRestoredPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.backupPreferences),
   acknowledgeRestoredPreferences: (token) => ipcRenderer.invoke(IPC_CHANNELS.backupPreferencesApplied, token),
   listWorkbenches: () => ipcRenderer.invoke(IPC_CHANNELS.workbenchesList),
+  createBranch: (input) => ipcRenderer.invoke(IPC_CHANNELS.branchCreate, input),
   listWorkbenchSummaries: () => ipcRenderer.invoke(IPC_CHANNELS.workbenchesListSummaries),
   getWorkbench: (id) => ipcRenderer.invoke(IPC_CHANNELS.workbenchesGet, id),
   createWorkbench: (input) => ipcRenderer.invoke(IPC_CHANNELS.workbenchesCreate, input),
@@ -88,6 +89,16 @@ export const readerApi: ReaderApi = {
   getBookNotesIndex: (bookId) => ipcRenderer.invoke(IPC_CHANNELS.notesIndex, bookId),
   getBookChapterNotes: (input) => ipcRenderer.invoke(IPC_CHANNELS.notesChapter, input),
   prepareBookDocument: (input) => ipcRenderer.invoke(IPC_CHANNELS.documentPrepare, input),
+  readTranslation: (input) => ipcRenderer.invoke(IPC_CHANNELS.translationRead, input),
+  editTranslationTerm: (input) => ipcRenderer.invoke(IPC_CHANNELS.translationTerm, input),
+  previewTranslation: (input) => ipcRenderer.invoke(IPC_CHANNELS.translationPreview, input),
+  startTranslation: (ticket) => ipcRenderer.invoke(IPC_CHANNELS.translationStart, ticket),
+  cancelTranslation: (ticket) => ipcRenderer.invoke(IPC_CHANNELS.translationCancel, ticket),
+  onTranslationProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: Parameters<typeof listener>[0]): void => listener(progress)
+    ipcRenderer.on(IPC_CHANNELS.translationProgress, handler)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.translationProgress, handler)
+  },
   cancelBookDocument: (bookId) => ipcRenderer.invoke(IPC_CHANNELS.documentCancel, bookId),
   searchBookDocument: (input) => ipcRenderer.invoke(IPC_CHANNELS.documentSearch, input),
   cancelLocalSearch: (requestId) => ipcRenderer.invoke(IPC_CHANNELS.localSearchCancel, requestId),

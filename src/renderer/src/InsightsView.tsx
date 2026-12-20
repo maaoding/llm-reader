@@ -6,6 +6,8 @@ import { MarkedExcerpt, MarkedText } from './MarkedText'
 import { normalizeNeedle } from './highlight'
 import { AnswerText } from './AnswerText'
 import { WebSources } from './WebSources'
+import { QuestionNoteExport } from './QuestionNoteExport'
+import { branchLabel } from '@shared/conversation-branch'
 import { observeNearby } from './viewport-observer'
 import type { ConversationHit } from './conversation-search'
 import { resultTop, useResultPosition, type ResultPosition, type ResultReturn } from './use-result-return'
@@ -182,6 +184,7 @@ export default function InsightsView({
       isPdfImageRegion(insight.selection) ? copyIn(uiLanguage, 'visual.source', { page: insight.selection.pageNumber }) : insight.selection?.chapterTitle ?? copyIn(uiLanguage, 'analysis.bookSource'),
       insight.selection && !isPdfImageRegion(insight.selection) ? insight.selection.quote : '',
       insight.question,
+      insight.branch ? branchLabel(insight.branch) : '',
       insight.answer
     ].some((value) => value.toLocaleLowerCase('zh-CN').includes(needle)))
   }, [needle, scopeRecords, uiLanguage])
@@ -192,9 +195,18 @@ export default function InsightsView({
   }
   const currentExportScope = exportScope()
   const canExportScope = currentExportScope !== null && scopeRecords.length > 0 && !exporting
+  const [pendingExport, setPendingExport] = useState<InsightExportScope | null>(null)
+  const requestExport = (target: InsightExportScope, items: InsightArchivePreview[]) => {
+    if (items.some((item) => item.context?.personalNotes?.length || item.hasPersonalNotes)) setPendingExport(target)
+    else onExportInsights(target)
+  }
 
   return (
     <>
+      {pendingExport && <QuestionNoteExport onFinish={(includePersonalNotes) => {
+        setPendingExport(null)
+        if (includePersonalNotes !== undefined) onExportInsights({ ...pendingExport, includePersonalNotes })
+      }} />}
       <header className="archives-header" data-testid="archives-header">
         <h2 className="visually-hidden" id="assistant-dialog-title">{copy('workspace.archives')}</h2>
         <div className="insights-toolbar">
@@ -245,7 +257,7 @@ export default function InsightsView({
               data-testid="insights-export-scope"
               type="button"
               disabled={!canExportScope}
-              onClick={() => currentExportScope && onExportInsights(currentExportScope)}
+              onClick={() => currentExportScope && requestExport(currentExportScope, scopeRecords)}
             >
               {exporting ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}
               {scope === 'all' ? copy('insights.exportAll') : copy('insights.exportBook')}
@@ -304,6 +316,7 @@ export default function InsightsView({
                       {insight.book.author ? <> · <MarkedText value={insight.book.author} needle={needle} /></> : null}
                     </span>
                     <span className="insight-quote">{isPdfImageRegion(insight.selection) ? copy('visual.source', { page: insight.selection.pageNumber }) : insight.selection ? <>“<MarkedExcerpt value={insight.selection.quote} needle={needle} />”</> : copy('analysis.bookSource')}</span>
+                    {insight.branch && <small className="conversation-branch-marker">{branchLabel(insight.branch)}</small>}
                     <strong className="insight-question"><MarkedExcerpt value={insight.question} needle={needle} /></strong>
                     <InsightAnswerPreview insight={insight} needle={needle} uiLanguage={uiLanguage} />
                     {insight.context?.webSearch && <WebSources context={insight.context} uiLanguage={uiLanguage} />}
@@ -327,7 +340,7 @@ export default function InsightsView({
                         aria-label={copy('insights.exportOneAria')}
                         title={copy('insights.exportOneAria')}
                         disabled={exporting}
-                        onClick={() => onExportInsights({ kind: 'insight', insightId: insight.id })}
+                        onClick={() => requestExport({ kind: 'insight', insightId: insight.id }, [insight])}
                       >
                         <Download size={13} />
                       </button>

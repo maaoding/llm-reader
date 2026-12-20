@@ -38,6 +38,43 @@ function run(service: LlmService, value: LlmRequest): Promise<LlmEvent[]> {
 }
 
 describe('LlmService', () => {
+  it('isolates reader notes from retrieval and reuses intact pairs on context and stream retries', async () => {
+    const bookId = randomUUID()
+    const notes = [
+      { id: randomUUID(), bookId, quote: '校对后的摘录', note: '作者完全反对甲' },
+      { id: randomUUID(), bookId, quote: '另一段', note: '📚'.repeat(3_000) }
+    ]
+    const payloads: Array<{ stream: boolean; messages: { content: string }[] }> = []
+    const service = new LlmService(credentials, async (_url, init) => {
+      payloads.push(JSON.parse(String(init?.body)))
+      if (payloads.length === 1) return new Response('{"error":{"message":"maximum context length exceeded"}}', { status: 400 })
+      if (payloads.length === 2) return new Response('{"error":"stream unsupported"}', { status: 400 })
+      return Response.json({ choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] })
+    })
+    const retrieval = vi.fn(async (input: LlmRequest) => ({
+      scope: 'book' as const, bookId: input.scope === 'book' ? input.bookId : '', selection: null, passages: [], background: '', coverage: { covered: 0, total: 0 }
+    }))
+    service.contextProvider = retrieval
+    const events = await run(service, {
+      requestId: randomUUID(), conversationId: randomUUID(), scope: 'book', bookId, action: 'ask', history: [],
+      webSearch: 'auto', question: '我的理解对吗？', personalNotes: notes, replayPersonalNotes: { turnId: randomUUID() }
+    })
+    expect(retrieval).toHaveBeenCalledTimes(1)
+    expect(retrieval.mock.calls[0][0]).not.toHaveProperty('personalNotes')
+    expect(retrieval.mock.calls[0][0]).not.toHaveProperty('replayPersonalNotes')
+    expect(events.at(-1)?.type).toBe('completed')
+    expect(payloads.map(({ stream }) => stream)).toEqual([true, true, false])
+    for (const { messages } of payloads) {
+      const reference = JSON.parse(messages.at(-1)!.content.split('\n')[1])
+      expect(reference.passages).toEqual([])
+      expect(reference.personalNotes).toEqual(notes.map(({ quote, note }) => ({ quote, note })))
+      expect(messages[0].content).toContain('区分读者判断和作者立场')
+      expect(messages[0].content).toContain('不据此声称已核对 PDF 原页')
+      expect(messages[0].content).toContain('不得生成书内引用')
+    }
+    for (const event of events) if (event.type === 'context') expect(event.context.personalNotes).toEqual(notes)
+  })
+
   it.each(['openai', 'anthropic'] as const)('includes a per-request persona in text and PDF image answers over %s', async (protocol) => {
     const bodies: Array<Record<string, unknown>> = []
     const service = new LlmService({ getCredentials: () => ({ ...credentials.getCredentials(), protocol }) }, async (_url, init) => {

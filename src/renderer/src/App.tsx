@@ -16,12 +16,14 @@ import { useProviderConnection, providerStatusLabel } from './use-provider-conne
 import { useConversationRequests } from './use-conversation-requests'
 import { useReaderSearch } from './use-reader-search'
 import { ReaderContents } from './ReaderContents'
+import { TranslationPanel } from './TranslationPanel'
 import { useReaderDrawer } from './use-reader-drawer'
 import { focusSearchInput, isFindShortcut } from './search-shortcuts'
 import { ReaderSearchNavigation, ReaderSearchPanel } from './ReaderSearchPanel'
 import { useAppClose } from './use-app-close'
 import { useReadingFullscreen } from './use-reading-fullscreen'
 import { useConversationSessions } from './use-conversation-sessions'
+import { archiveAtLimit } from '@shared/conversation-branch'
 import { createArchiveTab, followupHistory, streamingRequestId, type ConversationTab, type ConversationTurn } from './conversation-session'
 import { SettingsModal, type SettingsSectionId } from './SettingsModal'
 import { AssistantActionIconView } from './AssistantActionIcon'
@@ -41,6 +43,7 @@ import {
   FileText,
   Import,
   Info,
+  Languages,
   Library,
   LoaderCircle,
   Maximize,
@@ -75,6 +78,8 @@ import type {
   InsightArchiveRecord,
   InsightExportScope,
   LlmAction,
+  QuestionNote,
+  QuestionNoteReplay,
   PersonaSelection,
   PersonaSettings,
   TextReadingMode
@@ -179,6 +184,9 @@ export default function App(): ReactNode {
   const [guidedPreparation, setGuidedPreparation] = useState(false)
   const [pdfDisplayOpen, setPdfDisplayOpen] = useState(false)
   const [ocrReadingOpen, setOcrReadingOpen] = useState(false)
+  const [translationPane, setTranslationPane] = useState<'open' | 'page' | null>(null)
+  const translationToggleRef = useRef<HTMLButtonElement>(null)
+  const readingOverlay = page === 'reading' && (ocrReadingOpen || translationPane === 'open')
   const ocrReadingToggleRef = useRef<HTMLButtonElement>(null)
   const preparationDialogRef = useRef<HTMLElement>(null)
   const preparationReturnRef = useRef<HTMLButtonElement>(null)
@@ -470,7 +478,7 @@ export default function App(): ReactNode {
   const {
     conversationTabs, conversationTabsRef, activeTabId, activeTabIdRef,
     commitConversationTabs, updateConversationTab, focusConversationTab,
-    ensureLiveTab, removeConversationTabsForBook, visibleSessionTabs, markArchiveOpened,
+    ensureLiveTab, removeConversationTabsForBook, visibleSessionTabs, markArchiveOpened, createTabBranch,
     loadedSessions, loadedSessionsRef, failedSessionLoads, retrySessionRestoration,
     sessionTabsRestoreState, sessionTabsRestoreError, retryTabRestoration,
     sessionSaves, tabSaves, archiveSaves, sessionTransitionsRef, changingSessions, setSessionChanging,
@@ -522,6 +530,7 @@ export default function App(): ReactNode {
     // landingPage 为 null 表示不再切换页面（后台打开书籍）。
     if (landingPage) setPage(landingPage)
     setLeftPanelOpen(false); setPreparationBookId(null); setPdfDisplayOpen(false); setOcrReadingOpen(false)
+    setTranslationPane(null)
     // 打开即成为顶栏标签；已存在的标签保留原书内页面，除非本次指定了其他书内页面。
     const tabPage = landingPage ? bookTabPage(landingPage) : null
     setBookTabs((current) => {
@@ -792,11 +801,11 @@ export default function App(): ReactNode {
   const fullscreenReading = fullscreen && page === 'reading' && Boolean(activeBook)
   const focusReadingArea = useCallback(() => {
     const host = hostRef.current
-    const readingArea = ocrReadingOpen
+    const readingArea = translationPane === 'open' ? readerSurfaceRef.current?.querySelector<HTMLElement>('.translation-body') : ocrReadingOpen
       ? readerSurfaceRef.current?.querySelector<HTMLElement>('.ocr-reading-text')
       : host?.querySelector<HTMLElement>('.epub-container') ?? host
     readingArea?.focus({ preventScroll: true })
-  }, [ocrReadingOpen])
+  }, [ocrReadingOpen, translationPane])
   useLayoutEffect(() => {
     if (fullscreenReading) focusReadingArea()
   }, [fullscreenReading, focusReadingArea])
@@ -863,14 +872,23 @@ export default function App(): ReactNode {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [assistantDialogOpen, bookState, detailsBook, drawerRef, isHighlightEditorOpen, leftPanelOpen, openSearchView, page, selection, settingsOpen])
 
-  const enqueueRequest = async (action: LlmAction, question: string, tabId: string, sourceSelection?: ReaderSource, replaceTurnId?: string): Promise<boolean> => {
+  const enqueueRequest = async (action: LlmAction, question: string, tabId: string, sourceSelection?: ReaderSource,
+    replaceTurnId?: string, personalNotes?: QuestionNote[], replayPersonalNotes?: QuestionNoteReplay): Promise<boolean> => {
     const cleanQuestion = question.trim()
     if (!cleanQuestion || !providerIsConfigured(provider)) return false
     let tab = conversationTabsRef.current.find((candidate) => candidate.id === tabId)
     if (!tab || closingRef.current || tabHasActiveRequest(tab.id)) return false
+    if (!replaceTurnId && archiveAtLimit(tab)) { pushToast(copy('branch.limit'), 'error'); return false }
     const scope = sourceSelection ? 'selection' : tab.scope
     const context = scope === 'book' ? null : sourceSelection ?? tab.selection
     if (scope === 'selection' && !context) return false
+
+    if (replayPersonalNotes) {
+      try {
+        if (tab.kind === 'live') await persistLiveSession(tab)
+        else if (tab.insightId) await persistArchiveHistory(tab.bookId, tab.insightId, tab.turns, tab.persona, tab.webSearch)
+      } catch { pushToast(copy('assistant.sessionSaveFailed'), 'error'); return false }
+    }
 
     let imageDataUrl: string | undefined
     if (isPdfImageRegion(context)) {
@@ -890,6 +908,7 @@ export default function App(): ReactNode {
     const priorTurns = newContext ? [] : tab.turns.filter((turn) => turn.id !== replaceTurnId && turn.status === 'completed' && turn.answer)
     const requestId = createId()
     const turn: ConversationTurn = {
+      ...(replaceTurnId && personalNotes?.length ? { replacing: tab.turns.at(-1) } : {}),
       id: createId(),
       requestId,
       selection: context,
@@ -908,12 +927,14 @@ export default function App(): ReactNode {
       selection: context,
       scope,
       turns: newContext ? [turn] : [...current.turns.filter((item) => item.id !== replaceTurnId), turn],
-      draft: ''
+      draft: replaceTurnId ? current.draft : '',
+      draftNotes: replaceTurnId ? current.draftNotes : undefined
     }))
     focusConversationTab(tab.id)
     adapterRef.current?.clearSelection()
     setSelection(null)
     enqueueConversationRequest(tab.id, {
+      ...(personalNotes?.length ? { personalNotes, replayPersonalNotes } : {}),
       requestId,
       conversationId,
       action,
@@ -979,7 +1000,7 @@ export default function App(): ReactNode {
   const submitTabQuestion = (tabId: string): void => {
     const tab = conversationTabsRef.current.find((candidate) => candidate.id === tabId)
     if (!tab || tabHasActiveRequest(tab.id) || !providerIsConfigured(provider) || (tab.scope === 'book' ? analysis.states[tab.bookId]?.document?.status !== 'ready' : !tab.selection) || !tab.draft.trim()) return
-    enqueueRequest('ask', tab.draft, tabId)
+    void enqueueRequest('ask', tab.draft, tabId, undefined, undefined, tab.draftNotes)
   }
 
   // 重新生成 / 改写问题只作用于最后一轮：截断到该轮之前再重新发送。
@@ -987,14 +1008,15 @@ export default function App(): ReactNode {
     const index = tab.turns.findIndex((turn) => turn.id === turnId)
     return index === tab.turns.length - 1 ? index : -1
   }
-  const regenerateTurn = (tab: ConversationTab, turnId: string): void => {
+  const regenerateTurn = (tab: ConversationTab, turnId: string, notes?: QuestionNote[], replay?: boolean): void => {
     const index = lastTurnIndex(tab, turnId)
     if (index < 0 || tabHasActiveRequest(tab.id)) return
     const turn = tab.turns[index]
     const scope = turn.selection ? 'selection' : 'book'
     if (!providerIsConfigured(provider)) return
     if (scope === 'book' && analysis.states[tab.bookId]?.document?.status !== 'ready') return
-    void enqueueRequest(turn.action, turn.question, tab.id, turn.selection ?? undefined, turnId)
+    const origin = replay ? (tab.insightId ? { insightId: tab.insightId } : { turnId }) : undefined
+    void enqueueRequest(turn.action, turn.question, tab.id, turn.selection ?? undefined, turnId, notes, origin)
   }
   const editTurnQuestion = (tab: ConversationTab, turnId: string): void => {
     const index = lastTurnIndex(tab, turnId)
@@ -1032,6 +1054,7 @@ export default function App(): ReactNode {
     const visit = readingVisitRef.current
     const isCurrent = () => readingVisitRef.current === visit && adapterRef.current === adapter && (!currentSearch || currentSearch())
     if (!currentSearch) dismissResult()
+    setTranslationPane((current) => current && 'page')
     setOcrReadingOpen(false)
     setPage('reading')
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
@@ -1203,6 +1226,7 @@ export default function App(): ReactNode {
     try {
       dismissResult()
       clearNavigationHighlight()
+      setTranslationPane((current) => current && 'page')
       await adapter.goTo(href)
       if (adapterRef.current !== adapter) return
       if (compactWindow && leftViewRevisionRef.current === viewRevision) {
@@ -1227,6 +1251,7 @@ export default function App(): ReactNode {
     try {
       dismissResult()
       clearNavigationHighlight()
+      setTranslationPane((current) => current && 'page')
       const chapter = naturalChapterRef.current
       chapterTitleOverrideRef.current = chapter?.title ?? null
       await adapter.goTo(target)
@@ -1577,11 +1602,17 @@ export default function App(): ReactNode {
   const activeConversationBook = books.find((book) => book.id === activeConversationTab?.bookId)
   const canAskTab = (tab: ConversationTab | undefined): boolean => Boolean(tab && (tab.kind !== 'live' || loadedSessions.has(tab.bookId)) &&
     providerIsConfigured(provider) && !streamingRequestId(tab) && (tab.scope === 'book' ? analysis.states[tab.bookId]?.document?.status === 'ready' : tab.selection))
-  const canAskSidebar = canAskTab(sidebarTab)
-  const canAskWorkbench = canAskTab(activeConversationTab)
+  const createBranch = async (tab: ConversationTab, turnId: string, evictId: string | null) => {
+    if (tabHasActiveRequest(tab.id)) throw new Error(copy('branch.failed'))
+    await createTabBranch(tab, turnId, evictId)
+    if (tab.kind === 'archive') await refreshInsights()
+  }
+  const canAskSidebar = canAskTab(sidebarTab) && !(sidebarTab && archiveAtLimit(sidebarTab))
+  const canAskWorkbench = canAskTab(activeConversationTab) && !(activeConversationTab && archiveAtLimit(activeConversationTab))
   const blockedReason = (tab: ConversationTab | undefined): string => {
     if (tab?.kind === 'live' && !loadedSessions.has(tab.bookId)) return copy(failedSessionLoads.includes(tab.bookId) ? 'assistant.sessionRestoreFailed' : 'assistant.sessionLoading')
     if (streamingRequestId(tab)) return copy('assistant.busyHint')
+    if (tab && archiveAtLimit(tab)) return copy('branch.limit')
     if (!providerIsConfigured(provider)) return copy('assistant.needModel')
     if (tab?.scope === 'book' && analysis.states[tab.bookId]?.document?.status !== 'ready') return copy('assistant.needDocument')
     return ''
@@ -1877,8 +1908,15 @@ export default function App(): ReactNode {
           <button className="reader-rail-button" type="button" data-testid="reader-contents-button" aria-label={copy('reader.contentsButton')} title={copy('reader.contentsButton')} aria-pressed={leftPanelOpen && leftView === 'toc'} onClick={() => toggleLeftPanelView('toc')}><List size={19} /></button>
           <button ref={highlightsButtonRef} className="reader-rail-button" data-testid="highlights-tab" type="button" aria-label={copy('library.tabHighlights')} title={copy('library.tabHighlights')} aria-pressed={leftPanelOpen && leftView === 'highlights'} onClick={() => toggleLeftPanelView('highlights')}><Bookmark size={19} /></button>
           <button className="reader-rail-button" data-testid="reader-search-button" type="button" aria-label={copy('reader.searchOpen')} title={copy('reader.searchOpen')} aria-pressed={leftPanelOpen && leftView === 'search'} onClick={() => toggleLeftPanelView('search')}><Search size={19} /></button>
+          <button ref={translationToggleRef} className="reader-rail-button" type="button" data-testid="translation-toggle"
+            aria-label={copy('translation.title')} title={copy('translation.title')} disabled={bookState !== 'ready'}
+            aria-pressed={translationPane === 'open'} onClick={() => {
+              adapterRef.current?.clearSelection(); setSelection(null); setOcrReadingOpen(false)
+              if (compactWindow) setLeftPanelOpen(false)
+              setTranslationPane(translationPane === 'open' ? null : 'open')
+            }}><Languages size={19} /></button>
           {activeBook.format === 'pdf' && <button ref={ocrReadingToggleRef} className="reader-rail-button" data-testid="ocr-reading-toggle" type="button" aria-label={copy('ocrReading.title')} title={copy('ocrReading.title')} aria-pressed={ocrReadingOpen} disabled={bookState !== 'ready'}
-            onClick={() => { if (ocrReadingOpen) closeOcrReader(); else { adapterRef.current?.clearSelection(); setSelection(null); setOcrReadingOpen(true) } }}><FileText size={19} /></button>}
+            onClick={() => { if (ocrReadingOpen) closeOcrReader(); else { adapterRef.current?.clearSelection(); setSelection(null); setTranslationPane(null); setOcrReadingOpen(true) } }}><FileText size={19} /></button>}
           <button className="reader-rail-button" data-testid="reader-settings-button" type="button" aria-label={copy(activeBook.format === 'pdf' ? 'reader.displayButton' : 'reader.layoutButton')} title={copy(activeBook.format === 'pdf' ? 'reader.displayButton' : 'reader.layoutButton')} aria-expanded={activeBook.format === 'pdf' ? pdfDisplayOpen : undefined} onClick={(event) => { if (activeBook.format === 'pdf') setPdfDisplayOpen((open) => !open); else openSettings('reading', event.currentTarget) }}>{activeBook.format === 'pdf' ? <PanelTop size={19} /> : <SlidersHorizontal size={19} />}</button>
           <button className="reader-rail-button" data-testid="book-details-button" type="button" aria-label={copy('bookDetails.openAria', { title: activeBook.title })} title={copy('bookDetails.openAria', { title: activeBook.title })} onClick={(event) => openBookDetails(activeBook, event.currentTarget)}><Info size={19} /></button>
           {fullscreenReading && <button className="reader-rail-button" data-testid="reader-assistant-window" type="button"
@@ -1889,7 +1927,14 @@ export default function App(): ReactNode {
 
       <main className="reader-column" inert={page !== 'reading'} data-current-chapter-title={currentChapterTitle}>
         <section ref={readerSurfaceRef} className={`reader-surface is-${bookState}`} data-paper-theme={effectivePaperTheme}>
-          <div className="reader-host" data-testid="reader-host" ref={hostRef} tabIndex={-1} inert={ocrReadingOpen && page === 'reading'} aria-hidden={ocrReadingOpen && page === 'reading'} aria-label={copy('reader.areaAria')} />
+          <div className="reader-host" data-testid="reader-host" ref={hostRef} tabIndex={-1} inert={readingOverlay} aria-hidden={readingOverlay} aria-label={copy('reader.areaAria')} />
+          {translationPane && page === 'reading' && activeBook && bookState === 'ready' && <TranslationPanel
+            key={activeBook.id + ':' + activeDocument?.jobId + ':' + activeDocument?.status}
+            book={activeBook} profiles={providerOverview} viewingPage={translationPane === 'page'}
+            onPrepare={(trigger) => openPreparation(activeBook.id, trigger)} onConfigure={(trigger) => openSettings('model', trigger)}
+            onPage={(number) => void navigateToAnchor('pdfpos:' + number + ':0')}
+            onReturn={() => { adapterRef.current?.clearSelection(); setSelection(null); setTranslationPane('open') }}
+            onClose={() => { setTranslationPane(null); translationToggleRef.current?.focus({ preventScroll: true }) }} />}
           {ocrReadingOpen && page === 'reading' && activeBook?.format === 'pdf' && bookState === 'ready' && <OcrPageReader
             key={`${activeBook.id}:${pdfPageFromLocator(currentLocator)}:${activeDocument?.jobId}:${activeDocument?.status}`}
             bookId={activeBook.id} pageNumber={pdfPageFromLocator(currentLocator)} onSelection={setSelection} onNavigate={navigateOcrPage} onClose={() => closeOcrReader()}
@@ -1935,7 +1980,7 @@ export default function App(): ReactNode {
           )}
 
           {page === 'reading' && bookState === 'ready' && !selection && !selectionDraft && !imageRegionDraft &&
-            !ocrReadingOpen && !(compactWindow && leftPanelOpen) &&
+            !readingOverlay && !(compactWindow && leftPanelOpen) &&
             <ReaderSearchNavigation search={readerSearch} onNavigate={navigateToSearchResult} />}
 
           {selection && bookState === 'ready' && (
@@ -1989,6 +2034,9 @@ export default function App(): ReactNode {
             onPrepare={(trigger) => { readingGuide.dismiss('reading'); if (activeBook) openPreparation(activeBook.id, trigger, true) }} /> : undefined,
           completionHint: readingGuide.showAnswer ? <AnswerGuide onDismiss={() => readingGuide.dismiss('answer')} /> : undefined,
           markdownBook: sidebarTab?.kind === 'live' ? books.find((book) => book.id === sidebarTab.bookId) : undefined,
+          noteTab: sidebarTab,
+          onBranch: createBranch,
+          onNotesChange: (draftNotes) => { if (sidebarTab) updateConversationTab(sidebarTab.id, (tab) => ({ ...tab, draftNotes })) },
           bookTitle: activeBook?.title,
           scope: sidebarTab?.scope,
           controls: <AssistantContextControls tab={sidebarTab} state={sidebarTab ? analysis.states[sidebarTab.bookId] : undefined} busy={Boolean(streamingRequestId(sidebarTab)) || Boolean(sidebarTab && changingSessions.includes(sidebarTab.id))} onScope={(scope) => { if (sidebarTab) void changeConversationScope(sidebarTab, scope) }} />,
@@ -2010,9 +2058,9 @@ export default function App(): ReactNode {
           onSave: saveSidebarTurn,
           showSave: sidebarTab?.kind === 'live',
           onCancel: () => void cancelRequest(streamingRequestId(sidebarTab)),
-          onRegenerate: (turnId) => { if (sidebarTab) regenerateTurn(sidebarTab, turnId) },
+          onRegenerate: (turnId, notes, replay) => { if (sidebarTab) regenerateTurn(sidebarTab, turnId, notes, replay) },
           onEditQuestion: (turnId) => { if (sidebarTab) editTurnQuestion(sidebarTab, turnId) },
-          canRegenerate: canAskSidebar,
+          canRegenerate: canAskTab(sidebarTab),
           onSubmit: submitSidebarQuestion
         }}
       />
@@ -2140,6 +2188,9 @@ export default function App(): ReactNode {
               ) : activeConversationTab ? (
                 <ConversationPane
                   key={conversationKey(activeConversationTab)}
+                  noteTab={activeConversationTab}
+                  onBranch={createBranch}
+                  onNotesChange={(draftNotes) => updateConversationTab(activeConversationTab.id, (tab) => ({ ...tab, draftNotes }))}
                   markdownBook={activeConversationTab.kind === 'live' ? activeConversationBook : undefined}
                   bookTitle={activeConversationBook?.title}
                   markdownToolsTarget={conversationMarkdownTarget}
@@ -2162,9 +2213,9 @@ export default function App(): ReactNode {
                   onNavigate={navigateConversationSource}
                   onSave={activeConversationTab.kind === 'live' ? saveConversationTurn : undefined}
                   showSave={activeConversationTab.kind === 'live'}
-                  onRegenerate={(turnId) => regenerateTurn(activeConversationTab, turnId)}
+                  onRegenerate={(turnId, notes, replay) => regenerateTurn(activeConversationTab, turnId, notes, replay)}
                   onEditQuestion={(turnId) => editTurnQuestion(activeConversationTab, turnId)}
-                  canRegenerate={canAskWorkbench}
+                  canRegenerate={canAskTab(activeConversationTab)}
                   search={{ session: conversationKey(activeConversationTab), target: conversationSearchTarget, history: conversationReturn }}
                   onCancel={() => void cancelRequest(streamingRequestId(activeConversationTab))}
                   onSubmit={submitActiveQuestion}

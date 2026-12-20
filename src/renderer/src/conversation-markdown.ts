@@ -1,5 +1,6 @@
 import { CONVERSATION_EXPORT_MAX_LENGTH, isPdfImageRegion, type BookRecord, type ReaderSource } from '@shared/contracts'
 import { copy } from '@shared/copy'
+import { questionNoteMarkdown } from '@shared/question-note-markdown'
 import { parseMarkdown, type AnswerInline, type MarkdownBlock } from './answer-markdown'
 import { createCitationResolver } from './citations'
 import type { ConversationTurn } from './conversation-session'
@@ -49,7 +50,7 @@ function selectionLines(source: ReaderSource | null): string[] {
 }
 
 /** Only live in-memory turns: never pass them through the capped persistence payload. */
-export function buildConversationMarkdown(book: MarkdownBook, turns: readonly ConversationTurn[], turnId?: string): ConversationMarkdownSnapshot {
+export function buildConversationMarkdown(book: MarkdownBook, turns: readonly ConversationTurn[], turnId?: string, includePersonalNotes = false): ConversationMarkdownSnapshot {
   const selected = turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => turnId === undefined || turn.id === turnId)
   if (!selected.length) throw new ConversationMarkdownError('empty')
   if (selected.some(({ turn }) => turn.status === 'queued' || turn.status === 'streaming')) throw new ConversationMarkdownError('busy')
@@ -81,6 +82,7 @@ export function buildConversationMarkdown(book: MarkdownBook, turns: readonly Co
       '**' + copy('export.questionLabel') + '**', '', turn.question, '',
       '**' + copy('export.answerLabel') + '**', '', turn.answer || copy('conversationMarkdown.noAnswer'), '')
     if (turn.status === 'error') add(quote(copy('conversationMarkdown.incomplete')), ...(turn.error ? [quote(turn.error)] : []), '')
+    if (includePersonalNotes) add(...questionNoteMarkdown(context?.personalNotes))
     if (!image) {
       add('**' + copy('conversationMarkdown.sources') + '**', '')
       if (!context) add(quote(copy('conversationMarkdown.missingSources')), '')
@@ -104,6 +106,7 @@ export function buildConversationMarkdown(book: MarkdownBook, turns: readonly Co
     }
     const unknown = unverified(turn.answer, createCitationResolver(passages, web))
     if (unknown.length) add(quote(copy('conversationMarkdown.unverified', { ids: unknown.join(', ') })), '')
+    if (turn.branchPoint) add(quote(copy('branch.marker', { number: turn.branchPoint.at })), '')
   }
   const markdown = lines.join('\n').trimEnd() + '\n'
   if (markdown.length > CONVERSATION_EXPORT_MAX_LENGTH) throw new ConversationMarkdownError('tooLarge')

@@ -10,6 +10,7 @@ import type {
   BookRecord,
   BookSessionRecord,
   BookSessionTurn,
+  ConversationBranch,
   BookSourceFormat,
   HighlightRecord,
   InsightArchivePreview,
@@ -46,6 +47,7 @@ interface BookRow {
 }
 
 interface InsightContentRow {
+  branch_json?: string | null
   id: string
   book_id: string
   selection_json: string
@@ -56,6 +58,7 @@ interface InsightContentRow {
 }
 
 interface InsightRow extends InsightContentRow {
+  prefix_json?: string | null
   conversation_id: string
   model: string
   history_json: string
@@ -64,6 +67,7 @@ interface InsightRow extends InsightContentRow {
 }
 
 interface InsightPreviewRow extends InsightContentRow {
+  has_personal_notes?: number
   book_title: string
   book_author: string | null
   book_format: BookFormat
@@ -72,6 +76,7 @@ interface InsightPreviewRow extends InsightContentRow {
 type InsightArchiveRow = InsightRow & InsightPreviewRow
 
 interface BookSessionRow {
+  branch_json?: string | null
   book_id: string
   conversation_id: string
   scope: 'selection' | 'book'
@@ -523,6 +528,34 @@ export const migrations = [
       ALTER TABLE highlights ADD COLUMN note TEXT NOT NULL DEFAULT '';
       ALTER TABLE highlights ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'
         CHECK(json_valid(tags_json) AND json_type(tags_json) = 'array');
+    `,
+    `
+      ALTER TABLE book_session_history ADD COLUMN branch_json TEXT;
+      ALTER TABLE insights ADD COLUMN branch_json TEXT;
+      ALTER TABLE insights ADD COLUMN prefix_json TEXT;
+      ALTER TABLE workbenches ADD COLUMN branch_json TEXT;
+      ALTER TABLE workbenches ADD COLUMN prefix_json TEXT;
+    `,
+    `
+      CREATE TABLE IF NOT EXISTS translation_terms (
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        target TEXT NOT NULL, source_key TEXT NOT NULL, source TEXT NOT NULL, translation TEXT NOT NULL,
+        PRIMARY KEY(book_id, target, source_key)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS translation_rows (
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL, target TEXT NOT NULL, unit_id TEXT NOT NULL,
+        result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
+        failed INTEGER NOT NULL CHECK(failed IN (0, 1)),
+        PRIMARY KEY(book_id, revision, target, unit_id)
+      ) STRICT;
+    `,
+    `
+      CREATE TABLE IF NOT EXISTS translation_last_range (
+        book_id TEXT PRIMARY KEY REFERENCES book_documents(book_id) ON DELETE CASCADE,
+        target TEXT NOT NULL,
+        range_json TEXT NOT NULL CHECK(json_valid(range_json))
+      ) STRICT;
     `
 ] as const
 
@@ -594,8 +627,13 @@ function parseInsightHistory(value: string | null | undefined): ArchivedChatMess
   }
 }
 
+function branchFields(json: unknown): { branch?: ConversationBranch } {
+  return typeof json === 'string' ? { branch: JSON.parse(json) as ConversationBranch } : {}
+}
+
 function mapInsightContent(row: InsightContentRow): Omit<InsightArchivePreview, 'book'> {
   return {
+    ...branchFields(row.branch_json),
     id: row.id,
     bookId: row.book_id,
     selection: JSON.parse(row.selection_json) as SavedInsight['selection'],
@@ -615,7 +653,7 @@ function mapInsight(row: InsightRow): SavedInsight {
     ...mapInsightContent(row),
     conversationId: row.conversation_id,
     model: row.model,
-    history: parseInsightHistory(row.history_json),
+    history: [...parseInsightHistory(row.prefix_json), ...parseInsightHistory(row.history_json)],
     ...(row.web_search ? { webSearch: row.web_search === 'auto' ? 'auto' as const : 'off' as const } : {}),
     ...(row.persona_json ? { persona: parsePersona(row.persona_json) } : {})
   }
@@ -668,6 +706,7 @@ function parseSessionTurns(value: string | null | undefined): BookSessionTurn[] 
 
 function mapBookSession(row: BookSessionRow): BookSessionRecord {
   return {
+    ...branchFields(row.branch_json),
     bookId: row.book_id,
     conversationId: row.conversation_id,
     scope: row.scope,
@@ -849,6 +888,8 @@ export class AppDatabase {
       .prepare(
         `SELECT insights.id, insights.book_id, insights.selection_json, insights.context_json,
                 insights.question, insights.answer, insights.created_at,
+                insights.branch_json,
+                instr(insights.history_json, '"personalNotes":[') > 0 OR instr(insights.prefix_json, '"personalNotes":[') > 0 AS has_personal_notes,
                 books.title AS book_title, books.author AS book_author, books.format AS book_format
          FROM insights
          JOIN books ON books.id = insights.book_id
@@ -856,7 +897,8 @@ export class AppDatabase {
       )
       .all() as unknown as InsightPreviewRow[]
 
-    return rows.map((row) => ({ ...mapInsightContent(row), book: mapInsightBook(row) }))
+    return rows.map((row) => ({ ...mapInsightContent(row), book: mapInsightBook(row),
+      ...(row.has_personal_notes ? { hasPersonalNotes: true } : {}) }))
   }
 
   listAllInsights(scope: InsightExportScope = { kind: 'all' }): InsightArchiveRecord[] {
@@ -899,15 +941,16 @@ export class AppDatabase {
     return rows.map((row) => ({ ...mapInsight(row), book: mapInsightBook(row) }))
   }
 
-  insertInsight(id: string, input: SaveInsightInput, createdAt: string): SavedInsight {
+  insertInsight(id: string, input: SaveInsightInput, createdAt: string,
+    inherited?: { branch: ConversationBranch; messages: ArchivedChatMessage[] }): SavedInsight {
     const conversationId = input.conversationId ?? randomUUID()
     const history = insightHistory(input.question, input.answer, input.model, input.persona)
     if (input.context) history[1].context = input.context
     this.connection
       .prepare(
         `INSERT INTO insights(
-          id, book_id, selection_json, question, answer, model, created_at, history_json, context_json, conversation_id, persona_json, web_search
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, book_id, selection_json, question, answer, model, created_at, history_json, context_json, conversation_id, persona_json, web_search, branch_json, prefix_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -917,20 +960,25 @@ export class AppDatabase {
         input.answer,
         input.model,
         createdAt,
-        JSON.stringify(history),
+        JSON.stringify(inherited ? [] : history),
         input.context ? JSON.stringify(input.context) : null,
         conversationId,
         input.persona ? JSON.stringify(input.persona) : null,
-        input.webSearch ?? null
+        input.webSearch ?? null,
+        inherited ? JSON.stringify(inherited.branch) : null,
+        inherited ? JSON.stringify(inherited.messages) : null
       )
 
-    return { id, ...input, conversationId, createdAt, history }
+    return { id, ...input, conversationId, createdAt, history: inherited?.messages ?? history,
+      ...(inherited ? { branch: inherited.branch } : {}) }
   }
 
   updateInsightHistory(id: string, input: UpdateInsightHistoryInput): SavedInsight | null {
     const result = this.connection
-      .prepare('UPDATE insights SET history_json = ?, persona_json = CASE WHEN ? = 1 THEN ? ELSE persona_json END, web_search = COALESCE(?, web_search) WHERE id = ? AND book_id = ?')
-      .run(JSON.stringify(input.history), input.persona === undefined ? 0 : 1, input.persona ? JSON.stringify(input.persona) : null, input.webSearch ?? null, id, input.bookId)
+      .prepare(`UPDATE insights SET history_json = ?, persona_json = CASE WHEN ? = 1 THEN ? ELSE persona_json END,
+        web_search = COALESCE(?, web_search) WHERE id = ? AND book_id = ? AND COALESCE(json_array_length(prefix_json), 0) = ?`)
+      .run(JSON.stringify(input.history), input.persona === undefined ? 0 : 1, input.persona ? JSON.stringify(input.persona) : null,
+        input.webSearch ?? null, id, input.bookId, (input.inherited ?? 0) * 2)
     if (result.changes === 0) return null
     const row = this.connection
       .prepare('SELECT * FROM insights WHERE id = ?')
@@ -945,7 +993,7 @@ export class AppDatabase {
 
   getBookSession(bookId: string): BookSessionRecord | null {
     const row = this.connection
-      .prepare('SELECT * FROM book_sessions WHERE book_id = ?')
+      .prepare('SELECT s.*, h.branch_json FROM book_sessions s LEFT JOIN book_session_history h USING(book_id, conversation_id) WHERE s.book_id = ?')
       .get(bookId) as unknown as BookSessionRow | undefined
     return row ? mapBookSession(row) : null
   }
@@ -957,7 +1005,8 @@ export class AppDatabase {
 
   listWorkbenchSummaries(): WorkbenchSummary[] {
     return this.connection.prepare(`SELECT w.id, w.name,
-      CASE WHEN json_valid(w.turns_json) THEN json_array_length(w.turns_json) ELSE 0 END AS turn_count,
+      CASE WHEN json_valid(w.turns_json) THEN json_array_length(w.turns_json) ELSE 0 END +
+        COALESCE(json_array_length(w.prefix_json), 0) AS turn_count,
       (SELECT json_group_array(wb.book_id ORDER BY wb.position)
         FROM workbench_books wb WHERE wb.workbench_id = w.id) AS book_ids
       FROM workbenches w ORDER BY w.updated_at DESC, w.id`).all().map((row) => ({
@@ -971,16 +1020,21 @@ export class AppDatabase {
     if (!row) return null
     return { id, name: String(row.name), draft: String(row.draft),
       bookIds: this.connection.prepare('SELECT book_id FROM workbench_books WHERE workbench_id = ? ORDER BY position').all(id).map((book) => String(book.book_id)),
-      turns: JSON.parse(String(row.turns_json)) as WorkbenchRecord['turns'],
+      ...branchFields(row.branch_json),
+      turns: [...JSON.parse(String(row.prefix_json ?? '[]')), ...JSON.parse(String(row.turns_json))] as WorkbenchRecord['turns'],
       persona: row.persona_json ? JSON.parse(String(row.persona_json)) as WorkbenchRecord['persona'] : null,
       webSearch: row.web_search === 'auto' ? 'auto' : 'off', createdAt: String(row.created_at), updatedAt: String(row.updated_at) }
   }
 
-  createWorkbench(name: string, bookIds: string[]): WorkbenchRecord {
+  createWorkbench(name: string, bookIds: string[], inherited?: { branch: ConversationBranch; turns: WorkbenchRecord['turns'] }): WorkbenchRecord {
     const id = randomUUID(), now = new Date().toISOString()
     this.connection.exec('BEGIN')
     try {
-      this.connection.prepare('INSERT INTO workbenches(id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, name, now, now)
+      const last = inherited?.turns.at(-1)
+      this.connection.prepare(`INSERT INTO workbenches(id, name, created_at, updated_at, branch_json, prefix_json, persona_json, web_search)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, name, now, now,
+        inherited ? JSON.stringify(inherited.branch) : null, inherited ? JSON.stringify(inherited.turns) : null,
+        last?.persona ? JSON.stringify(last.persona) : null, last?.context?.webSearch ? 'auto' : 'off')
       bookIds.forEach((bookId, position) => this.connection.prepare('INSERT INTO workbench_books VALUES (?, ?, ?)').run(id, bookId, position))
       this.connection.exec('COMMIT')
     } catch (error) { this.connection.exec('ROLLBACK'); throw error }
@@ -988,7 +1042,8 @@ export class AppDatabase {
   }
 
   saveWorkbench(input: WorkbenchInput): WorkbenchRecord | null {
-    if (!this.connection.prepare('SELECT 1 FROM workbenches WHERE id = ?').get(input.id)) return null
+    if (!this.connection.prepare('SELECT 1 FROM workbenches WHERE id = ? AND COALESCE(json_array_length(prefix_json), 0) = ?')
+      .get(input.id, input.inherited ?? 0)) return null
     this.connection.exec('BEGIN')
     try {
       this.connection.prepare('UPDATE workbenches SET name = ?, draft = ?, turns_json = ?, persona_json = ?, web_search = ?, updated_at = ? WHERE id = ?')
@@ -1005,11 +1060,11 @@ export class AppDatabase {
   }
 
   listRecentBookSessions(bookId: string): BookSessionSummary[] {
-    const rows = this.connection.prepare(`SELECT conversation_id, scope, updated_at,
+    const rows = this.connection.prepare(`SELECT conversation_id, scope, updated_at, branch_json,
       substr(COALESCE(NULLIF(json_extract(selection_json, '$.quote'), ''), NULLIF(json_extract(turns_json, '$[0].question'), ''), draft), 1, 80) AS title,
       json_array_length(turns_json) AS turn_count
       FROM book_session_history WHERE book_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?`).all(bookId, RECENT_BOOK_SESSION_LIMIT)
-    return rows.map((row) => ({ conversationId: String(row.conversation_id), scope: row.scope as 'selection' | 'book', title: String(row.title), turnCount: Number(row.turn_count), updatedAt: String(row.updated_at) }))
+    return rows.map((row) => ({ ...branchFields(row.branch_json), conversationId: String(row.conversation_id), scope: row.scope as 'selection' | 'book', title: String(row.title), turnCount: Number(row.turn_count), updatedAt: String(row.updated_at) }))
   }
 
   async searchRecentBookSessions(query: string, signal?: AbortSignal): Promise<BookSessionSearchResult> {
@@ -1032,7 +1087,7 @@ export class AppDatabase {
         FROM book_session_history AS h JOIN books AS b ON b.id = h.book_id
         WHERE h.rowid = $rowId
       ), details AS (
-        SELECT m.*, h.book_id, h.conversation_id, h.scope,
+        SELECT m.*, h.book_id, h.conversation_id, h.scope, h.branch_json,
           substr(COALESCE(NULLIF(json_extract(h.selection_json, '$.quote'), ''), NULLIF(json_extract(h.turns_json, '$[0].question'), ''), h.draft), 1, 80) AS title,
           json_array_length(h.turns_json) AS turn_count,
           CASE WHEN m.turn_index >= 0 THEN json_extract(h.turns_json, '$[' || m.turn_index || '].question') END AS question,
@@ -1047,14 +1102,14 @@ export class AppDatabase {
         SELECT *, CASE match_field WHEN 'book' THEN book_title WHEN 'question' THEN question ELSE answer END AS match_text
         FROM fields
       ), positions AS (
-        SELECT book_id, conversation_id, scope, title, turn_count, updated_at, match_field, book_title, match_text,
+        SELECT book_id, conversation_id, scope, branch_json, title, turn_count, updated_at, match_field, book_title, match_text,
           instr(${fold}(match_text), lower($query)) AS match_start
         FROM excerpts
         -- One rowid per call. OFFSET prevents SQLite from inlining match_start
         -- at every use below without materializing a temporary copy of the answer.
         LIMIT 1 OFFSET 0
       )
-      SELECT book_id, conversation_id, scope, title, turn_count, updated_at, match_field, substr(book_title, 1, 160) AS book_title,
+      SELECT book_id, conversation_id, scope, branch_json, title, turn_count, updated_at, match_field, substr(book_title, 1, 160) AS book_title,
         CASE WHEN match_start > 29 THEN '…' ELSE '' END ||
         substr(match_text, max(1, match_start - 28), min(28, match_start - 1) + length($query) + 48) ||
         CASE WHEN length(match_text) >= match_start + length($query) + 48 THEN '…' ELSE '' END AS excerpt
@@ -1085,6 +1140,7 @@ export class AppDatabase {
       if (!row) continue
       if (matches.length === RECENT_BOOK_SESSION_SEARCH_LIMIT) return { matches, hasMore: true }
       matches.push({
+        ...branchFields(row.branch_json),
         bookId: String(row.book_id), bookTitle: String(row.book_title), conversationId: String(row.conversation_id),
         scope: row.scope as BookSessionSummary['scope'], title: String(row.title), turnCount: Number(row.turn_count),
         updatedAt: String(row.updated_at), matchField: row.match_field as BookSessionSearchMatch['matchField'], excerpt: String(row.excerpt)
@@ -1099,7 +1155,7 @@ export class AppDatabase {
   }
 
   /** Atomically update the current session and a bounded, per-book history. */
-  upsertBookSession(record: BookSessionRecord): BookSessionRecord {
+  upsertBookSession(record: BookSessionRecord, evictId?: string | null): BookSessionRecord {
     this.connection.exec('BEGIN')
     try {
       this.connection
@@ -1128,6 +1184,8 @@ export class AppDatabase {
         record.webSearch ?? null
       )
       // Empty sessions retain their mode in book_sessions without appearing as blank recent conversations.
+      if (evictId) this.connection.prepare('DELETE FROM book_session_history WHERE book_id = ? AND conversation_id = ?')
+        .run(record.bookId, evictId)
       const hasContent = Boolean(record.selection || record.draft.trim() || record.turns.length)
       if (hasContent) {
         this.connection.prepare(`INSERT INTO book_session_history(book_id, conversation_id, scope, selection_json, draft, turns_json, updated_at, persona_json, web_search)
@@ -1135,6 +1193,8 @@ export class AppDatabase {
           ON CONFLICT(book_id, conversation_id) DO UPDATE SET scope = excluded.scope, selection_json = excluded.selection_json,
             draft = excluded.draft, turns_json = excluded.turns_json, updated_at = excluded.updated_at,
             persona_json = excluded.persona_json, web_search = excluded.web_search`).run(record.bookId)
+        if (record.branch) this.connection.prepare('UPDATE book_session_history SET branch_json = ? WHERE book_id = ? AND conversation_id = ?')
+          .run(JSON.stringify(record.branch), record.bookId, record.conversationId)
       } else this.connection.prepare('DELETE FROM book_session_history WHERE book_id = ? AND conversation_id = ?').run(record.bookId, record.conversationId)
       this.connection.prepare(`DELETE FROM book_session_history WHERE book_id = ? AND conversation_id != ? AND rowid NOT IN (
         SELECT rowid FROM book_session_history WHERE book_id = ? AND conversation_id != ? ORDER BY updated_at DESC, rowid DESC LIMIT ?
@@ -1192,6 +1252,13 @@ export class AppDatabase {
       .prepare('SELECT * FROM highlights WHERE book_id = ? ORDER BY created_at DESC, id')
       .all(bookId) as unknown as HighlightRow[]
     return rows.map(mapHighlight)
+  }
+
+  /** A missing highlight is valid for a saved copy. A live ID owned by another book never is. */
+  hasForeignHighlight(bookId: string, ids: readonly string[]): boolean {
+    return !!this.connection.prepare(
+      'SELECT 1 FROM highlights WHERE book_id <> ? AND id IN (SELECT value FROM json_each(?)) LIMIT 1'
+    ).get(bookId, JSON.stringify(ids))
   }
 
   *selectedHighlights(bookId: string, ids: readonly string[]): IterableIterator<HighlightRecord> {

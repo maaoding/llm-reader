@@ -4,10 +4,11 @@ import { copy } from '@shared/copy'
 import { buildConversationMarkdown, ConversationMarkdownError, type ConversationMarkdownSnapshot, type MarkdownBook } from './conversation-markdown'
 import type { ConversationTurn } from './conversation-session'
 
-interface Failure { message: string; snapshot?: ConversationMarkdownSnapshot }
+interface Failure { message: string; snapshot?: ConversationMarkdownSnapshot; exportOnly?: boolean }
 
 export function useConversationMarkdown(book: MarkdownBook | undefined, turns: readonly ConversationTurn[], activeRequestId: string | null) {
   const [busy, setBusy] = useState(false)
+  const [confirmExport, setConfirmExport] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [failure, setFailure] = useState<Failure | null>(null)
   const returnRef = useRef<HTMLElement | null>(null)
@@ -16,7 +17,7 @@ export function useConversationMarkdown(book: MarkdownBook | undefined, turns: r
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const ongoing = Boolean(activeRequestId) || turns.some((turn) => turn.status === 'queued' || turn.status === 'streaming')
 
-  const perform = async (operation: 'copy' | 'export', snapshot: ConversationMarkdownSnapshot, trigger?: HTMLElement): Promise<void> => {
+  const perform = async (operation: 'copy' | 'export', snapshot: ConversationMarkdownSnapshot, trigger?: HTMLElement, exportOnly = false): Promise<void> => {
     if (running.current || !alive.current) return
     if (trigger) returnRef.current = trigger
     setFeedback('')
@@ -38,20 +39,20 @@ export function useConversationMarkdown(book: MarkdownBook | undefined, turns: r
       }
       setFailure(null)
     } catch {
-      if (alive.current) setFailure({ message: copy(operation === 'copy' ? 'conversationMarkdown.copyFailed' : 'conversationMarkdown.saveFailed'), snapshot })
+      if (alive.current) setFailure({ message: copy(operation === 'copy' ? 'conversationMarkdown.copyFailed' : 'conversationMarkdown.saveFailed'), snapshot, exportOnly })
     } finally {
       running.current = false
       if (alive.current) setBusy(false)
     }
   }
 
-  const start = (operation: 'copy' | 'export', trigger: HTMLElement, turnId?: string): void => {
+  const start = (operation: 'copy' | 'export', trigger: HTMLElement, turnId?: string, includeNotes = false): void => {
     if (!book || running.current) return
     returnRef.current = trigger
     setFeedback('')
     try {
-      const snapshot = buildConversationMarkdown(book, turns, turnId)
-      void perform(operation, snapshot, trigger)
+      const snapshot = buildConversationMarkdown(book, turns, turnId, operation === 'export' && includeNotes)
+      void perform(operation, snapshot, trigger, includeNotes)
     } catch (error) {
       const reason = error instanceof ConversationMarkdownError ? error.reason : 'tooLarge'
       setFailure({ message: copy(reason === 'busy' ? 'conversationMarkdown.busyHint' : reason === 'empty' ? 'conversationMarkdown.empty' : 'conversationMarkdown.tooLarge') })
@@ -65,9 +66,18 @@ export function useConversationMarkdown(book: MarkdownBook | undefined, turns: r
     disabledHint: ongoing ? copy('conversationMarkdown.busyHint') : copy('conversationMarkdown.empty'),
     copyTurn: (turnId: string, trigger: HTMLElement) => start('copy', trigger, turnId),
     copyConversation: (trigger: HTMLElement) => start('copy', trigger),
-    exportConversation: (trigger: HTMLElement) => start('export', trigger),
-    retryCopy: () => { if (failure?.snapshot) void perform('copy', failure.snapshot) },
-    savePrepared: () => { if (failure?.snapshot) void perform('export', failure.snapshot) },
+    exportConversation: (trigger: HTMLElement) => {
+      if (!turns.some((turn) => turn.context?.personalNotes?.length)) return start('export', trigger)
+      returnRef.current = trigger
+      setConfirmExport(true)
+    },
+    confirmExport,
+    finishExport: (include?: boolean) => {
+      setConfirmExport(false)
+      if (include !== undefined && returnRef.current) start('export', returnRef.current, undefined, include)
+    },
+    retryCopy: () => { if (failure?.snapshot && !failure.exportOnly) void perform('copy', failure.snapshot) },
+    savePrepared: () => { if (failure?.snapshot) void perform('export', failure.snapshot, undefined, failure.exportOnly) },
     closeFailure: () => { if (!running.current) setFailure(null) }
   }
 }

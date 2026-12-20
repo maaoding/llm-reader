@@ -3,6 +3,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_WORKBENCH_BOOKS, MAX_WORKBENCH_TURNS, type BookAnalysisState, type BookRecord, type PersonaSelection, type PersonaSettings, type ProviderSettings, type WorkbenchRecord, type WorkbenchTurn } from '@shared/contracts'
 import { copy, getCopyLanguage, type UiLanguage } from '@shared/copy'
 import { providerIsConfigured } from '@shared/request-settings'
+import { BranchButton } from './BranchButton'
+import { newTurnCount } from '@shared/conversation-branch'
 import { AnswerText } from './AnswerText'
 import { AnswerMetadata } from './AnswerMetadata'
 import { AssistantComposer } from './AssistantComposer'
@@ -103,7 +105,7 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
   const uiLanguage = getCopyLanguage()
   const ready = (ids: string[]) => ids.length > 0 && ids.every((id) => books.some((book) => book.id === id) && states[id]?.document?.status === 'ready')
   const configured = providerIsConfigured(provider)
-  const blocked = !configured ? copy('workbench.modelNeeded') : !scopeIds.length ? copy('workbench.noBooks') : !ready(scopeIds) ? copy('workbench.unready') : record.turns.length >= MAX_WORKBENCH_TURNS && !editing ? copy('workbench.limit') : ''
+  const blocked = !configured ? copy('workbench.modelNeeded') : !scopeIds.length ? copy('workbench.noBooks') : !ready(scopeIds) ? copy('workbench.unready') : newTurnCount(record) >= MAX_WORKBENCH_TURNS && !editing ? copy('workbench.limit') : ''
   const change = (patch: Partial<WorkbenchRecord>) => controller.update(record.id, (current) => ({ ...current, ...patch }))
   const run = async (action: () => Promise<unknown>) => {
     setError(''); setPending(true)
@@ -166,6 +168,8 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
       </aside>
       <section className="workbench-conversation" aria-label={copy('workspace.conversation')}>
         <AnswerScroll className="workbench-turns" turns={record.turns} search={search} initial={initial}>
+          {record.branch && <p className="conversation-branch-marker">{copy('branch.capacity', { inherited: record.branch.inherited,
+            remaining: MAX_WORKBENCH_TURNS - newTurnCount(record) })}</p>}
           {record.turns.length === 0 && <div className="empty-state workbench-empty"><div className="empty-icon"><BookOpen size={24} /></div><strong>{copy('workbench.empty')}</strong><p>{copy('workbench.question')}</p></div>}
           <div className="conversation-list" aria-live="polite">
             {record.turns.map((turn, index) => <article className={`conversation-turn workbench-turn is-${turn.status}`} data-testid="workbench-turn" data-turn-id={turn.id} key={turn.id}>
@@ -173,14 +177,16 @@ function WorkbenchConversation({ record, controller, books, coverCache, states, 
               <div className="answer-card">
                 <WorkbenchAnswer turn={turn} model={provider.model} bookTitles={bookTitles} availableBookIds={availableBookIds} onNavigate={onNavigate} uiLanguage={uiLanguage}
                   sourceOpen={!!initial?.sourceOpen && initial.turnId === turn.id} />
-                {(turn.usage?.totalTokens || turn.durationMs !== undefined || (index === record.turns.length - 1 && !busy && !editing)) && <footer className="answer-footer">
+                {(turn.status === 'completed' || turn.usage?.totalTokens || turn.durationMs !== undefined || (index === record.turns.length - 1 && !busy && !editing)) && <footer className="answer-footer">
                   <AnswerMetadata usage={turn.usage} durationMs={turn.durationMs} />
-                  {index === record.turns.length - 1 && !busy && !editing && <span className="answer-retry-actions">
+                  <BranchButton index={index} disabled={busy || editing || pending} source={{ workbench: record, create: controller.branch, titles: bookTitles }} />
+                  {index === record.turns.length - 1 && newTurnCount(record) > 0 && !busy && !editing && <span className="answer-retry-actions">
                     <button type="button" disabled={!configured || !ready(turn.bookIds)} onClick={() => void controller.submit(record.id, provider.model, true)}><RefreshCw size={13} />{copy('assistant.regenerate')}</button>
                     <button type="button" onClick={() => { priorDraft.current = record.draft; setEditing(true); change({ draft: turn.question }); questionRef.current?.focus() }}><PenLine size={13} />{copy('assistant.editQuestion')}</button>
                   </span>}
                 </footer>}
               </div>
+              {record.branch?.inherited === index + 1 && <p className="conversation-branch-marker">{copy('branch.marker', { number: record.branch.at })}</p>}
             </article>)}
           </div>
         </AnswerScroll>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { History, Search, X } from 'lucide-react'
 import { RECENT_BOOK_SESSION_QUERY_LIMIT, RECENT_BOOK_SESSION_SEARCH_LIMIT, type BookSessionSearchResult, type BookSessionSummary } from '@shared/contracts'
 import { copy, getCopyLocale } from '@shared/copy'
+import { branchLabel } from '@shared/conversation-branch'
 import { MarkedText } from './MarkedText'
 import { normalizeNeedle } from './highlight'
 import { runCancellableSearch } from './cancellable-search'
@@ -36,6 +37,7 @@ function inReadingOrder(result: BookSessionSearchResult, position: ResultPositio
 }
 
 function sessionTitle(item: BookSessionSummary): string {
+  if (item.branch) return branchLabel(item.branch)
   return item.title || copy(item.scope === 'book' ? 'analysis.book' : 'analysis.selection')
 }
 

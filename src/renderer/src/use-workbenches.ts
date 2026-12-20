@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_WORKBENCH_TURNS, type BookRecord, type PersonaSelection, type WorkbenchInput, type WorkbenchRecord, type WorkbenchSummary } from '@shared/contracts'
-import { followupHistory } from './conversation-session'
+import { workbenchHistory } from './conversation-session'
+import { newTurnCount } from '@shared/conversation-branch'
 import { copy } from '@shared/copy'
 import { readableError } from './readable-error'
 import { LlmEventBuffer, subscribeToBufferedLlmEvents } from './llm-event-buffer'
 
 const ACTIVE_KEY = 'llm-reader-workbench-active'
-const input = ({ id, name, bookIds, draft, turns, webSearch, persona }: WorkbenchRecord): WorkbenchInput => ({ id, name, bookIds, draft, turns, webSearch, persona })
+export const workbenchInput = ({ id, name, bookIds, draft, turns, webSearch, persona, branch }: WorkbenchRecord): WorkbenchInput => ({
+  id, name, bookIds, draft, turns: branch ? turns.slice(branch.inherited) : turns, webSearch, persona,
+  ...(branch ? { inherited: branch.inherited } : {})
+})
 export const workbenchBusy = (record: WorkbenchRecord): boolean => record.turns.some((turn) => turn.status === 'queued' || turn.status === 'streaming')
 
 /** Mounted with the application: leaving the workbench view never drops its requests or pending writes. */
@@ -83,7 +87,7 @@ export function useWorkbenches(books: BookRecord[], libraryReady: boolean, visib
     if (!record) return
     const revision = revisions.current.get(id) ?? 0
     if (running?.revision === revision) return running.promise
-    const payload = input(record)
+    const payload = workbenchInput(record)
     const promise = (running?.promise ?? Promise.resolve()).catch(() => undefined).then(async () => {
       try {
         await window.readerApi.saveWorkbench(payload)
@@ -196,14 +200,27 @@ export function useWorkbenches(books: BookRecord[], libraryReady: boolean, visib
     return cancellations.every((result) => result.status === 'fulfilled')
   }, [cancel, flushLatest])
 
-  const create = useCallback(async (name: string, bookIds: string[], persona: PersonaSelection | null) => {
-    const record = await window.readerApi.createWorkbench({ name, bookIds })
+  const adopt = useCallback((record: WorkbenchRecord) => {
     revisions.current.set(record.id, 0)
     const summary = { id: record.id, name: record.name, bookIds: record.bookIds, turnCount: record.turns.length }
     setSummaries((current) => [summary, ...(current ?? [])])
     publish([record, ...recordsRef.current]); activate(record.id)
+  }, [activate, publish])
+
+  const create = useCallback(async (name: string, bookIds: string[], persona: PersonaSelection | null) => {
+    const record = await window.readerApi.createWorkbench({ name, bookIds })
+    adopt(record)
     if (persona) update(record.id, (current) => ({ ...current, persona }))
-  }, [activate, publish, update])
+  }, [adopt, update])
+
+  const branch = async (record: WorkbenchRecord, turnId: string, missingBookIds: string[]) => {
+    if (workbenchBusy(record) || closing.current) throw new Error(copy('branch.failed'))
+    await flushLatest(record.id)
+    if (!recordsRef.current.includes(record) || closing.current) throw new Error(copy('branch.failed'))
+    const result = await window.readerApi.createBranch({ kind: 'workbench', id: record.id, turnId, missingBookIds })
+    if (result.kind !== 'workbench' || closing.current) throw new Error(copy('branch.failed'))
+    adopt(result.record)
+  }
 
   const remove = useCallback(async (id: string) => {
     await cancel(id)
@@ -225,7 +242,7 @@ export function useWorkbenches(books: BookRecord[], libraryReady: boolean, visib
     const previous = regenerate ? record.turns.at(-1) : undefined
     const question = editedQuestion?.trim() ?? previous?.question ?? record.draft.trim()
     const bookIds = previous?.bookIds ?? [...record.bookIds]
-    if (!question || !bookIds.length || (!regenerate && record.turns.length >= MAX_WORKBENCH_TURNS)) return
+    if (!question || !bookIds.length || (regenerate ? !newTurnCount(record) : newTurnCount(record) >= MAX_WORKBENCH_TURNS)) return
     const prior = regenerate ? record.turns.slice(0, -1) : record.turns
     const persona = previous ? previous.persona ?? null : record.persona
     const requestId = crypto.randomUUID()
@@ -235,10 +252,9 @@ export function useWorkbenches(books: BookRecord[], libraryReady: boolean, visib
     try {
       await flush(id)
       if (requests.current.get(requestId) !== id || closing.current) return
-      const historyTurns = prior.filter((turn) => turn.status === 'completed' && turn.answer && turn.bookIds.every((bookId) => bookIds.includes(bookId))).slice(-15)
       await window.readerApi.startLlm({ requestId, conversationId: id, scope: 'books', bookIds, action: 'ask', question,
         ...(persona ? { persona: persona.prompt } : {}), webSearch: record.webSearch,
-        historyCandidateMessages: Math.min(prior.length * 2, 1_000_000), ...followupHistory(historyTurns) })
+        historyCandidateMessages: Math.min(prior.length * 2, 1_000_000), ...workbenchHistory(prior, bookIds) })
     } catch (error) {
       if (requests.current.get(requestId) !== id) return
       events.flush(requestId)
@@ -250,7 +266,7 @@ export function useWorkbenches(books: BookRecord[], libraryReady: boolean, visib
   }, [events, flush, update])
 
   return {
-    records, summaries: summaries ?? [], selectedId, active, activate, create, remove, update, submit, cancel,
+    records, summaries: summaries ?? [], selectedId, active, activate, create, branch, remove, update, submit, cancel,
     flush: flushLatest, beforeClose, resumeAfterClose, retrySaves, errors, dirty, retryLoad,
     loading: (!summaries && !loadError) || Boolean(selectedId && !active && !detailError),
     loadError: loadError || (selectedId && !active ? detailError : '')

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createArchiveTab, historyFromTurns } from '../../src/renderer/src/conversation-session'
 import type { InsightArchiveRecord, InsightBookRef } from '../../src/shared/contracts'
 import {
   buildInsightExportDefaultName,
@@ -53,6 +54,29 @@ const records = [
 ]
 
 describe('insight markdown export', () => {
+  it('never carries the first note into a legacy follow-up without context, including after re-saving', () => {
+    const insight = makeInsight(firstBook, 'note', '提问', '回答中转述的判断')
+    const note = { bookId: firstBook.id, id: 'saved', note: '当时的批注', quote: '校对的摘录' }
+    insight.context = { scope: 'selection', bookId: firstBook.id, selection: insight.selection, passages: [],
+      coverage: { covered: 0, total: 0 }, background: '', personalNotes: [note] }
+    const tab = createArchiveTab(insight)
+    expect(tab.turns[0].context?.personalNotes).toEqual([note])
+    expect(tab.turns[1].context?.personalNotes).toBeUndefined()
+    expect(tab.turns[1].selection).toBeNull()
+    expect(tab.selection).toBeNull()
+    expect(tab.scope).toBe('book')
+    insight.history = historyFromTurns(tab.turns)
+    expect(insight.history[3].context?.personalNotes).toBeUndefined()
+    const plain = buildInsightExportMarkdown([insight])
+    expect(plain).toContain('回答中转述的判断')
+    expect(plain).not.toContain(note.quote)
+    expect(plain).not.toContain(note.note)
+    expect(buildInsightExportMarkdown([insight], true).split(note.note)).toHaveLength(2)
+    expect(insight.history[3].context).toBeUndefined()
+    insight.history[3].context = { ...insight.context, personalNotes: [{ ...note, note: '第二轮批注' }] }
+    expect(buildInsightExportMarkdown([insight], true)).toMatch(/当时的批注[\s\S]+追问回答一[\s\S]+第二轮批注/u)
+  })
+
   it('exports whole-book answers and each turn with its own original evidence after analysis is rebuilt', () => {
     const insight = makeInsight(firstBook, 'whole-book', '全书比较', '首轮答案 [P1]')
     insight.selection = null

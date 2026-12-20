@@ -1,11 +1,132 @@
 # LLM Reader 文案
 
+## 个人批注
+
+| key | text |
+| --- | --- |
+| questionNotes.title | 个人批注 |
+| questionNotes.open | 附加个人批注 |
+| questionNotes.selected | 已选 {count} 条 |
+| questionNotes.snapshot | 本轮个人批注 · {count} |
+| questionNotes.quote | 摘录 |
+| questionNotes.hint | 仅本轮把批注和对应摘录发给回答模型。回答中复述的内容可能随历史问答参与后续回答和取材规划。 |
+| questionNotes.background | 摘录可能经过校对，仅作背景。原文依据见本轮来源。 |
+| questionNotes.filter | 搜索批注、摘录或标签 |
+| questionNotes.empty | 本书还没有批注。先在摘录中写下想法并保存。 |
+| questionNotes.noMatch | 没有符合条件的批注 |
+| questionNotes.only | 只看已选 |
+| questionNotes.clear | 清空选择 |
+| questionNotes.tooLong | 本轮材料过长，请减少选择或缩短问题后重试。 |
+| questionNotes.changed | 已选批注有变化，请重新确认。 |
+| questionNotes.missing | 已清空或删除 |
+| questionNotes.modified | 已修改 |
+| questionNotes.was | 上次使用 |
+| questionNotes.now | 当前内容 |
+| questionNotes.keep | 沿用历史副本 |
+| questionNotes.reselect | 重新选择 |
+| questionNotes.regen | 按所选重新生成 |
+| questionNotes.cancel | 取消 |
+| questionNotes.failed | 无法读取批注，请重试。 |
+| questionNotes.include | 包含个人批注与对应摘录 |
+| questionNotes.exportTitle | 导出 Markdown |
+| questionNotes.exportHint | 只导出当轮保存的副本。即使不勾选，问答正文中引用或转述的内容仍会保留。 |
+
+## 会话分支
+
+| key | text |
+| --- | --- |
+| branch.title | 会话分支 |
+| branch.action | 从这里分支 |
+| branch.label | 第 {number} 轮分支 · {question} |
+| branch.marker | 从第 {number} 轮分支 |
+| branch.confirm | 创建独立分支 |
+| branch.hint | 保留到这条回答为止的前文和依据。后面的问答和未发送的草稿留在原讨论中。 |
+| branch.range | 可继承第 {first} 至 {last} 轮。其中 {count} 轮缺少独立依据或记录不完整，只保留已有内容。 |
+| branch.evict | 最近对话已满。新分支将替换这条旧记录：{title} |
+| branch.missing | 这些文献已删除，历史摘录仍保留。{titles} |
+| branch.remaining | 仅用剩余文献创建 |
+| branch.empty | 全部文献已删除。可保留历史，重新选书后提问。 |
+| branch.failed | 无法创建分支。请检查原讨论是否仍在，并确认修改已保存。 |
+| branch.limit | 本归档已用完 100 轮，可从已完成的回答另开分支。 |
+| branch.capacity | 前文 {inherited} 轮 · 还可提问 {remaining} 轮 |
+| branch.incomplete | 这条记录没有可用的原文位置。请重新选择范围。 |
+
+## 章节翻译
+
+| key | text |
+| --- | --- |
+| translation.title | 章节翻译 |
+| translation.invalidRange | 请检查范围，起止位置应在当前原文内。 |
+| translation.changed | 原文、模型或翻译任务已变化，请重新查看范围并确认。 |
+| translation.duplicate | 已有这个原词，请编辑已有条目。 |
+| translation.error | 无法读取或保存翻译，请重试。 |
+| translation.prepareText | 请先在本机准备原文。翻译只发送预览中确认的内容，无需生成章节笔记或建立索引。 |
+| translation.preparePdf | 请先准备 PDF 原文。解析服务可能收到整份文件，逐页 OCR 也会处理各页，可能产生费用。翻译页码不限制首次准备的范围。 |
+| translation.setup | 范围与模型 |
+| translation.scope | 翻译范围 |
+| translation.chapter | 章节 |
+| translation.pages | 连续页码 |
+| translation.paragraphs | 连续段落 |
+| translation.from | 从 |
+| translation.to | 到 |
+| translation.pagesTotal | 共 {count} 页 |
+| translation.paragraphsTotal | 共 {count} 段正文 |
+| translation.target | 目标语言 |
+| translation.defaultTarget | 简体中文 |
+| translation.model | 翻译模型 |
+| translation.configure | 设置模型 |
+| translation.apply | 查看范围 |
+| translation.view | 阅读方式 |
+| translation.bilingual | 双语 |
+| translation.original | 原文 |
+| translation.translated | 译文 |
+| translation.ocr | OCR 识别文字，可能按整页发送。请核对页末内容。 |
+| translation.extracted | PDF 提取文字 |
+| translation.excluded | 有 {count} 处跨页或页码不明，无法准确切分，已排除。 |
+| translation.empty | 所选范围没有可翻译的原文。 |
+| translation.paragraph | 第 {number} 段 |
+| translation.heading | 标题 |
+| translation.pageRange | 第 {from}–{to} 页 |
+| translation.page | 查看 PDF 原页 |
+| translation.return | 返回译文 |
+| translation.progress | 标题 {titles}/{allTitles} · 正文 {body}/{allBody} |
+| translation.action | 翻译任务 |
+| translation.remaining | 补译未完成的 {count} 段 |
+| translation.failed | 重试失败的 {count} 段 |
+| translation.selected | 重译已选的 {count} 段 |
+| translation.all | 重译所选范围全部 {count} 段 |
+| translation.mix | 将保留已有译文。更换模型后译风可能不同，可按需重译所选范围。 |
+| translation.preview | 预览发送内容 |
+| translation.disclosure | 将逐段发送下列 {count} 段原文及各自列出的术语给 {service}，使用 {model} 翻译为{target}。可能产生费用。 |
+| translation.replace | 本次将重译整个选定范围。只有成功时才替换对应的旧译。 |
+| translation.confirm | 确认并开始翻译 |
+| translation.pause | 暂停 |
+| translation.paused | 已暂停，成功的译文已保存。 |
+| translation.working | 正在翻译，关闭面板会暂停任务。 |
+| translation.missing | 尚未翻译 |
+| translation.failure | 未获得有效译文，可单独重试失败段落。 |
+| translation.retained | 重译失败，保留上次译文。 |
+| translation.details | {model} · 提示词 v{version} |
+| translation.noTerms | 此段未使用术语。 |
+| translation.outdated | 术语已变更 · 选择重译 |
+| translation.glossary | 术语表 |
+| translation.termScope | 仅用于本文献的{target}译文。保存后只标记受影响的段落，不自动重译。 |
+| translation.sourceTerm | 原词 |
+| translation.targetTerm | 指定译法 |
+| translation.addTerm | 添加术语 |
+| translation.saveTerm | 保存修改 |
+| translation.editTerm | 修改 |
+| translation.deleteTerm | 删除 |
+| translation.cancel | 取消 |
+| translation.close | 关闭章节翻译 |
+| translation.loading | 正在读取已准备的原文… |
+
 ## 书库备份
 
 | key | text |
 | --- | --- |
 | backup.title | 备份与恢复 |
-| backup.hint | 备份包含书籍、阅读进度、摘录、会话、问答集、笔记和阅读偏好。服务配置、密钥和认证头不包含在内。 |
+| backup.hint | 备份包含书籍、阅读进度、摘录、会话、问答集、笔记、译文、术语表和阅读偏好。服务配置、密钥和认证头不包含在内。 |
 | backup.savedOnly | 操作前会保存阅读位置和草稿，并停止当前回答。请先暂停本书准备任务。 |
 | backup.saveSettings | 请先保存或放弃设置中的未保存修改。 |
 | backup.create | 备份书库 |
@@ -820,7 +941,7 @@
 | library.readFailed | 无法读取本地书库。 |
 | library.deleteBook | 删除这本书 |
 | library.deleteQuestion | 删除《{title}》？ |
-| library.deleteDetail | 这本书的摘录与单书归档回答会一并删除，且无法恢复。 |
+| library.deleteDetail | 这本书的阅读进度、摘录、原文、笔记、索引、译文、术语表、单书会话与归档回答会一并删除，且无法恢复。 |
 | library.deletedToast | 已删除《{title}》。 |
 | library.alreadyRemoved | 这本书已不在书库中。 |
 | library.deleteFailed | 删除书籍失败。 |

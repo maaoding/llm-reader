@@ -8,8 +8,18 @@ import { documentSectionSchema, normalizedDocumentSchema } from '../../src/main/
 import { structureDoclingFixture } from '../../scripts/document-structure-fixture'
 import type { BookRecord, LlmRequest } from '../../src/shared/contracts'
 import { boundContext } from '../../src/main/llm-service'
+import { translationSources } from '../../src/main/translation-source'
 
 describe('logical document units and source positions', () => {
+  it('translates only a real TXT chapter or a contiguous span of body paragraphs without synthetic chapter labels', () => {
+    const titled = extractTextDocument('# Introduction\n\nA.\n\nB.\n\n# Methods\n\nC.')
+    const chapter = translationSources(titled, 'txt', [], { kind: 'chapter', nodeId: titled.nodes[0].id })
+    expect(chapter.rows.map((row) => row.source)).toEqual(['# Introduction', 'A.', 'B.'])
+    const plain = extractTextDocument('One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.')
+    const selected = translationSources(plain, 'txt', [], { kind: 'paragraphs', from: 2, to: 4 })
+    expect(selected.chapters).toEqual([])
+    expect(selected.rows.map((row) => row.source)).toEqual(['Two.', 'Three.', 'Four.'])
+  })
   it('uses explicit Markdown and volume/chapter/section levels, keeping uncertain headings flat', () => {
     const document = extractTextDocument('# 总论\n\n## 定义\n\n内容。\n\n### 限制\n\n条件。\n\n一、附言\n\n另文。')
     expect(document.nodes.map((node) => [node.title, node.parentId])).toEqual([['总论', null], ['定义', 'txt-n0'], ['限制', 'txt-n1'], ['一、附言', null]])
@@ -53,6 +63,10 @@ describe('logical document units and source positions', () => {
     expect(document.nodes.map((node) => node.title)).toEqual(['总论', '同文件子章', '正文补充标题'])
     expect(document.nodes[1].parentId).toBe(document.nodes[0].id)
     expect(document.nodes[2].parentId).toBe(document.nodes[1].id)
+    const section = translationSources(document, 'epub', [], { kind: 'chapter', nodeId: document.nodes[2].id })
+    expect(section.rows.map((row) => row.source)).toEqual(['正文补充标题', '😀补充文字。'])
+    const oneParagraph = translationSources(document, 'epub', [], { kind: 'paragraphs', from: 1, to: 1 })
+    expect(oneParagraph.rows.map((row) => row.source)).toEqual(['正文 A。'])
     const reference = document.units.find((unit) => unit.text.includes('正文 B'))!
     expect(document.units.find((unit) => unit.id === reference.relatedIds[0])?.kind).toBe('note')
     expect(documentSections(document).every((section) => section.blocks.every((block) => /^epubcfi\(/u.test(block.anchor)))).toBe(true)

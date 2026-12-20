@@ -5,6 +5,8 @@ import { basename, extname, isAbsolute, join, posix, relative, resolve } from 'n
 import JSZip from 'jszip'
 import type {
   BookCoverMimeType,
+  BranchRequest,
+  BranchResult,
   BookCoverPayload,
   BookDetails,
   BookFormat,
@@ -18,6 +20,8 @@ import type {
   InsightArchivePreview,
   InsightArchiveRecord,
   InsightExportScope,
+  LlmRequest,
+  QuestionNote,
   BookSessionRecord,
   BookSessionSearchResult,
   BookSessionSummary,
@@ -32,7 +36,9 @@ import type {
 import { copy } from '@shared/copy'
 import type { WorkbenchInput, WorkbenchRecord, WorkbenchSummary } from '@shared/contracts'
 import { buildWorkbenchMarkdown } from './workbench-export'
+import { createConversationBranch } from './conversation-branch'
 import { buildHighlightMarkdown } from './highlight-export'
+import { sameQuestionNote } from '@shared/question-notes'
 import { AppDatabase, type StoredBook } from './database'
 import { CalibreEpubConverter, type EpubConverter } from './calibre-converter'
 import { AppError } from './errors'
@@ -789,6 +795,10 @@ export class LibraryService {
     return this.database.upsertBookSession({ ...input, updatedAt: new Date().toISOString() })
   }
 
+  createBranch(input: BranchRequest): BranchResult {
+    return createConversationBranch(this.database, input)
+  }
+
   listRecentBookSessions(bookId: string): BookSessionSummary[] {
     if (!this.database.getStoredBook(bookId)) throw new AppError('BOOK_NOT_FOUND', copy('error.bookNotFound'))
     return this.database.listRecentBookSessions(bookId)
@@ -904,7 +914,7 @@ export class LibraryService {
 
     const outputPath = ensureMarkdownExtension(targetPath)
     try {
-      await writeFile(outputPath, buildInsightExportMarkdown(records), 'utf8')
+      await writeFile(outputPath, buildInsightExportMarkdown(records, scope.includePersonalNotes), 'utf8')
     } catch (error) {
       throw new AppError('INSIGHT_EXPORT_FAILED', copy('insights.exportFailed'), false, { cause: error })
     }
@@ -929,6 +939,36 @@ export class LibraryService {
     const updated = this.database.updateInsightHistory(input.id, input)
     if (!updated) throw new AppError('INSIGHT_NOT_FOUND', copy('insights.alreadyRemoved'))
     return updated
+  }
+
+  /** Resolve live IDs in this book, or verify an explicit replay against its saved last turn. */
+  verifyQuestionNotes(request: LlmRequest): void {
+    const { personalNotes: notes, replayPersonalNotes: replay } = request
+    if (!notes) return
+    if (request.scope === 'books') throw new AppError('INVALID_INPUT', copy('validation.contextMismatch'))
+    const bookId = request.scope === 'book' ? request.bookId : request.selection.bookId
+    const ids = notes.map(({ id }) => id)
+    if (replay && this.database.hasForeignHighlight(bookId, ids)) {
+      throw new AppError('INVALID_INPUT', copy('validation.contextMismatch'))
+    }
+    let saved: QuestionNote[] | undefined
+    if (!replay) {
+      const current = new Map(Array.from(this.database.selectedHighlights(bookId, ids), (item) => [item.id, item]))
+      if (notes.every((note) => sameQuestionNote(note, current.get(note.id)))) return
+    } else if ('turnId' in replay) {
+      const last = this.getRecentBookSession({ bookId, conversationId: request.conversationId })?.turns.at(-1)
+      if (last?.id === replay.turnId && last.question === request.question) saved = last.context?.personalNotes
+    } else {
+      const [record] = this.readInsightArchives([replay.insightId])
+      if (record?.bookId === bookId && record.conversationId === request.conversationId) {
+        const last = record.history.at(-1)
+        if ((record.history.at(-2)?.content ?? record.question) === request.question) {
+          saved = last?.context?.personalNotes ?? (record.history.length <= 2 && !last?.context ? record.context?.personalNotes : undefined)
+        }
+      }
+    }
+    if (saved?.length === notes.length && notes.every((note, index) => sameQuestionNote(note, saved[index]))) return
+    throw new AppError('INVALID_INPUT', copy('questionNotes.changed'))
   }
 
   listHighlights(bookId: string): HighlightRecord[] {

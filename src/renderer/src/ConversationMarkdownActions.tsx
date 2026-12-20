@@ -5,6 +5,7 @@ import { CONVERSATION_COPY_MAX_LENGTH } from '@shared/contracts'
 import { copy } from '@shared/copy'
 import { useDialogFocus } from './use-dialog-focus'
 import type { ConversationMarkdownController } from './use-conversation-markdown'
+import { QuestionNoteExport } from './QuestionNoteExport'
 
 export function ConversationMarkdownTools({ controller, target }: { controller: ConversationMarkdownController; target?: HTMLElement | null }) {
   const tools = <div className="conversation-markdown-tools" data-testid="conversation-markdown-tools">
@@ -30,6 +31,7 @@ export function ConversationMarkdownTools({ controller, target }: { controller: 
 export function ConversationMarkdownFallback({ controller, documentTarget = document }: { controller: ConversationMarkdownController; documentTarget?: Document }) {
   const dialogRef = useRef<HTMLElement>(null)
   useDialogFocus(Boolean(controller.failure), controller.closeFailure, dialogRef, controller.returnRef)
+  if (controller.confirmExport) return <QuestionNoteExport documentTarget={documentTarget} onFinish={controller.finishExport} />
   if (!controller.failure) return null
   const snapshot = controller.failure.snapshot
   return createPortal(<div className="modal-backdrop conversation-markdown-backdrop" role="presentation"
@@ -43,7 +45,7 @@ export function ConversationMarkdownFallback({ controller, documentTarget = docu
       {controller.busy && <p className="field-hint" role="status"><LoaderCircle className="spin" size={14} />{copy('conversationMarkdown.working')}</p>}
       <footer className="modal-actions">
         <button type="button" className="secondary-button" disabled={controller.busy} onClick={controller.closeFailure}>{copy('conversationMarkdown.close')}</button>
-        {snapshot && snapshot.markdown.length <= CONVERSATION_COPY_MAX_LENGTH && <button type="button" className="secondary-button"
+        {snapshot && !controller.failure.exportOnly && snapshot.markdown.length <= CONVERSATION_COPY_MAX_LENGTH && <button type="button" className="secondary-button"
           data-testid="conversation-markdown-retry-copy" disabled={controller.busy} onClick={controller.retryCopy}>{copy('conversationMarkdown.copyRetry')}</button>}
         {snapshot && <button type="button" className="primary-button" data-testid="conversation-markdown-save"
           disabled={controller.busy} onClick={controller.savePrepared}>{copy('conversationMarkdown.save')}</button>}
