@@ -1,11 +1,14 @@
-# Microsoft Store 1.4.0.0 源码与发布准备
+# Microsoft Store 首版 1.4.0.0 源码与核验记录
 
 ## 已上架包对应的源码
+
+Microsoft Store 首版 AppX `1.4.0.0` 对应的源码标签 [`store-v1.4.0.0`](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) 已在 GitHub 公开，无需登录即可访问。历史标签 [`v1.4.0`](https://github.com/maaoding/llm-reader/tree/v1.4.0) 对应当时的 GitHub 安装版。复现商店首版时请使用前者。
 
 | 字段 | 值 |
 | --- | --- |
 | Microsoft Store 商品 | [LLM Reader](https://apps.microsoft.com/detail/9PL7FB24VJMV) |
 | 源码标签 | [`store-v1.4.0.0`](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) |
+| 快照提交 | [`e770a47e39f9811bee817b9ec8b80b5b9829f4c0`](https://github.com/maaoding/llm-reader/commit/e770a47e39f9811bee817b9ec8b80b5b9829f4c0) |
 | 应用版本 / AppX 版本 | `1.4.0` / `1.4.0.0` |
 | 包身份 | `1C124951.LLMReader` |
 | 发布者 | `CN=9EF5245E-A210-44E8-AC98-8F1FC24678DD`（马奥丁） |
@@ -25,14 +28,15 @@ AppX 摘要对应本机提交用包。源码快照从 ZIP 提取，470 个文件
 pnpm build:app && electron-builder --win appx --x64 --publish never --config.directories.output=release/store
 ```
 
-## 公开顺序
+## 快照生成与公开核验
 
-1. 在独立检出中从原始 ZIP 建立快照提交。现有的本地快照位于 `output/store-v1.4.0.0-source/`，索引与树对象位于 `output/store-v1.4.0.0-snapshot.git/`。暂存时保留 ZIP 中 `scripts/setup-cloud-environment.sh` 的可执行位，核对 `git write-tree` 与上表一致。为该快照提交创建 `store-v1.4.0.0` 标签，公开后匿名打开标签页并下载 ZIP 核对。历史 `v1.4.0` 对应 GitHub 安装版。
-2. 源码标签可访问后，更新商店商品页的源码链接和官网的[源码构建页](../manual/build-from-source.md)，再检查两个入口。GitHub 后续按 `vX.Y.Z` 提供源码标签，每个标签在发布记录中注明对应商店包 `X.Y.Z.0`。
+1. 商店首版的快照提交从原始 ZIP 独立建立。当时的本地快照目录为 `output/store-v1.4.0.0-source/`，索引和树对象位于 `output/store-v1.4.0.0-snapshot.git/`。暂存时保留了 `scripts/setup-cloud-environment.sh` 的可执行位，并用 `git write-tree` 核对源码树。
+2. 2026-12-20 通过 [GitHub 公开接口](https://api.github.com/repos/maaoding/llm-reader/commits/store-v1.4.0.0) 匿名查询该标签，返回的提交与 Git 源码树均与上表一致。本地标签包含 470 个文件，脚本文件模式为 `100755`。上表的 ZIP 摘要仅用于核对本地原始工件。
+3. 官网[源码构建页](../manual/build-from-source.md#下载对应版本)列出首版与后续版本的对应关系。后续商店包 `X.Y.Z.0` 对应 GitHub 源码标签 `vX.Y.Z`。
 
-## 商店商品页文案
+## 商店首版的许可与源码文案
 
-源码标签公开并核对匿名下载后，保留商品描述主体，将末尾的许可与源码段落替换为以下对应语言。
+以下保留首版商品描述末尾的中英文文案样本，供核对当时的版本和源码链接。
 
 **简体中文**
 
@@ -42,7 +46,7 @@ LLM Reader 按 GPL-3.0-or-later 许可提供源码。商店包 1.4.0.0 对应源
 
 LLM Reader source code is available under GPL-3.0-or-later. The source tag for Microsoft Store package 1.4.0.0 is store-v1.4.0.0. You can download and build that version from source. Microsoft Store installs and updates the Store edition.
 
-届时在商品描述的源码段落后附上完整地址 `https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0`。[构建说明](https://llm-reader.maaoding.icu/docs/build-from-source.html)
+[商店首版源码](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) · [构建说明](https://llm-reader.maaoding.icu/docs/build-from-source.html)
 
 ## 分发切换的本地验证
 
@@ -52,6 +56,6 @@ LLM Reader source code is available under GPL-3.0-or-later. The source tag for M
 - `pnpm site:build` 和 `git diff --check` 通过。在桌面和 390px 移动视口检查官网入口、源码构建页和迁移步骤。pnpm 依赖预检查报告本机工作区元数据不匹配，核对已安装工具版本后，验证命令单次使用 `--config.verify-deps-before-run=false`。
 - 复用应用构建，在两个空目录中构建 AppX 与 NSIS。AppX 清单、图标和许可文件核对通过。两包的 ASAR 内应用构建文件与已测输出字节一致，包内及输出均无旧 GitHub 更新元数据。解包程序完成一次真实的备份恢复重启。报告位于 `output/store-distribution-packages/`，桌面回归证据位于 `output/store-distribution-full-e2e/`。
 
-## 下一版商店验收
+## 验收范围
 
-下一版提交前记录 Microsoft Store 实际安装、从 `1.4.0.0` 更新、用户书库及凭据保留，以及书库恢复后的重启结果。记录实际安装包版本、测试环境和结果。候选包内容检查与解包程序回归另行记录。
+以上记录仅覆盖首版源码核对和分发切换时的本地验证。Microsoft Store 实际安装、从 `1.4.0.0` 升级、书库及凭据保留、恢复后的重启结果，按对应版本分别记录安装包版本和测试环境。验收步骤见[持续集成与商店验收](../development.md#持续集成与商店验收)。

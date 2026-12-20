@@ -5,25 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="LLM Reader 是本地优先的 Windows 阅读器，支持 EPUB、TXT 和 PDF。v1.6.0 源码版加入批注问答、会话分支和双语阅读。"
+      content="用 LLM Reader 阅读论文和电子书。逐段对照原文与译文，用术语表统一译法，带着批注提问，从回答创建会话分支。支持 PDF、EPUB 和 TXT，书库保存在本机。"
     />
     <meta name="theme-color" content="#f7f8f6" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
-    <meta property="og:title" content="LLM Reader — 读懂复杂内容，始终锚定原文" />
+    <meta property="og:title" content="LLM Reader — 读懂论文，始终锚定原文" />
     <meta
       property="og:description"
-      content="连续阅读 EPUB、TXT 与 PDF，从选中原文到多书对读，用原文核对每次理解。支持 TXT Markdown 排版，书库与阅读记录保存在本机。"
+      content="试读一段双语论文，修改术语译法，核对回答引用的原文。v1.6.0 源码版还支持带着个人批注提问、从回答创建会话分支。"
     />
     <meta property="og:url" content="https://llm-reader.maaoding.icu/" />
-    <title>LLM Reader — 读懂复杂内容，始终锚定原文</title>
+    <title>LLM Reader — 读懂论文，始终锚定原文</title>
     <link rel="canonical" href="https://llm-reader.maaoding.icu/" />
     <link rel="icon" type="image/png" sizes="32x32" href="./icon-32.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="./icon-64.png" />
     <link rel="icon" type="image/png" sizes="128x128" href="./icon-128.png" />
     <link rel="icon" type="image/png" sizes="256x256" href="./icon-256.png" />
     <link rel="apple-touch-icon" sizes="256x256" href="./icon-256.png" />
-    <link rel="stylesheet" href="./styles.css?v=reader-preview-1" />
+    <link rel="stylesheet" href="./styles.css?v=academic-1" />
   </head>
   <body>
     <header class="site-header" id="top">
@@ -48,9 +48,9 @@
       <section class="hero shell" aria-labelledby="page-title">
         <div class="hero-copy reveal">
           <p class="eyebrow"><span aria-hidden="true"></span>源码版 v1.6.0 · Windows · 本地优先</p>
-          <h1 id="page-title">读懂复杂内容，<br /><em>始终锚定原文。</em></h1>
+          <h1 id="page-title">读懂论文，<br /><em>始终锚定原文。</em></h1>
           <p class="hero-lead">
-            连续阅读 EPUB、TXT 与 PDF。从选中原文到多书对读，用原文核对每次理解，下次打开接着读。
+            逐段对照原文与译文，用术语表统一专业译法。<br />带着批注提问，从同一条回答出发，分别追问研究方法和结论。
           </p>
           <div class="hero-actions">
             <a class="button button-primary" href="https://apps.microsoft.com/detail/9PL7FB24VJMV">
@@ -62,10 +62,64 @@
               <span aria-hidden="true">→</span>
             </a>
           </div>
+          <p class="hero-links"><a href="/docs/academic-reading.html">学术阅读指南</a><span aria-hidden="true">·</span><a href="/docs/changelog.html">商店版单独更新，查看版本差异</a></p>
         </div>
 
-        <figure class="product-stage reveal reveal-late">
-          <figcaption class="demo-caption">点「解释这段」，再点回答里的引用预览原文。此演示对应当前源码，问答使用本页预设内容。<noscript>启用 JavaScript 后可体验交互。</noscript></figcaption>
+        <div class="product-stage reveal reveal-late">
+          <div class="demo-switch" role="group" aria-label="选择交互演示" hidden>
+            <button type="button" aria-controls="bilingual-demo" aria-pressed="true">双语阅读</button>
+            <button type="button" aria-controls="citation-demo" aria-pressed="false">问答与溯源</button>
+          </div>
+          <figure id="bilingual-demo" data-reading="bilingual">
+            <figcaption class="demo-caption">改一下 <span lang="en">external validity</span> 的译法，看看哪些段落会变。<noscript>启用 JavaScript 后可体验交互。</noscript></figcaption>
+            <div class="product-frame paper-demo">
+              <div class="paper-toolbar">
+                <div class="paper-title">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                    <path d="M14 2H5v20h14V7zM14 2v5h5M9 12h6m-6 4h4"/>
+                  </svg>
+                  <strong>复习间隔与长期记忆</strong>
+                  <span>PDF · 第 4–8 页</span>
+                </div>
+                <div class="paper-modes" role="group" aria-label="阅读方式">
+                  <button type="button" data-mode="original" aria-pressed="false">原文</button>
+                  <button type="button" data-mode="translated" aria-pressed="false">译文</button>
+                  <button type="button" data-mode="bilingual" aria-pressed="true">双语</button>
+                </div>
+              </div>
+              <article class="paper-text" aria-label="双语论文示例">
+                <h2><span lang="en">4.2 Limitations</span><span class="paper-translation">4.2 研究局限</span></h2>
+                <ol>
+                  <li>
+                    <p lang="en">Recruiting students from just one university may limit the <mark>external validity</mark> of our findings.</p>
+                    <p class="paper-translation">样本仅来自一所大学，可能限制研究结果的<mark>外在效度</mark>。</p>
+                  </li>
+                  <li>
+                    <p lang="en">We tested recall after one week. Whether the difference persists over a semester remains unclear.</p>
+                    <p class="paper-translation">我们在一周后测试了参与者的记忆。两组之间的差异能否持续一个学期，仍不清楚。</p>
+                  </li>
+                  <li>
+                    <p lang="en">Repeating the study across several universities would help us assess its <mark>external validity</mark>.</p>
+                    <p class="paper-translation">在多所大学重复这项研究，有助于评估其<mark>外在效度</mark>。</p>
+                  </li>
+                </ol>
+              </article>
+              <aside class="paper-glossary" aria-label="本文献的术语表">
+                <h3>术语表 <span>本文献 · 简体中文</span></h3>
+                <p class="paper-term"><span lang="en">external validity</span> <span aria-hidden="true">→</span> <strong data-term>外在效度</strong></p>
+                <div class="paper-actions">
+                  <button type="button" data-change-term>改用「外部效度」</button>
+                  <button type="button" data-retranslate hidden>重译第 1、3 段</button>
+                </div>
+                <p role="status">修改术语后，确认重译才会替换旧译。</p>
+                <a href="/docs/academic-reading.html#统一译法和继续翻译">了解术语表和按需重译 →</a>
+              </aside>
+            </div>
+            <p class="demo-footnote">本页使用虚构的论文节选和预设译文，不调用模型。应用中可先预览要发送的原文和术语，再确认翻译。</p>
+          </figure>
+
+          <figure id="citation-demo">
+            <figcaption class="demo-caption">点「解释这段」，再点回答里的引用预览原文。问答使用本页预设内容。<noscript>启用 JavaScript 后可体验交互。</noscript></figcaption>
           <div class="product-frame">
             <div class="product-viewport">
               <div class="reader-demo" id="reader-demo-panel" data-reader-demo data-demo-state="selected" data-demo-view="reading" data-demo-scope="selection" role="region" aria-label="LLM Reader 当前源码的阅读工作台演示">
@@ -275,37 +329,41 @@
               </div>
             </div>
           </div>
-        </figure>
+          </figure>
+        </div>
       </section>
 
       <section class="section shell" id="capabilities" aria-labelledby="capabilities-title">
         <div class="section-heading">
           <p class="section-kicker">产品能力</p>
-          <h2 id="capabilities-title">阅读，不离开语境。</h2>
+          <h2 id="capabilities-title">读懂一篇论文</h2>
         </div>
 
         <div class="capability-grid">
           <article class="capability-card">
             <span class="capability-number">01</span>
             <div class="capability-copy">
-              <h3>连续阅读</h3>
-              <p>目录、搜索、摘录与阅读位置恢复。TXT 可自动排版 Markdown，也可按书切回纯文本。</p>
+              <h3>双语阅读与术语表</h3>
+              <p>按章节、段落或 PDF 页码选择翻译范围，逐段上下对照。改动术语后，只重译受影响的段落。需要核对图表时，可以随时查看 PDF 原页。</p>
+              <a href="/docs/academic-reading.html#翻译章节或自选范围">选择翻译范围 →</a>
             </div>
           </article>
 
           <article class="capability-card">
             <span class="capability-number">02</span>
             <div class="capability-copy">
-              <h3>有来源的问答</h3>
-              <p>选中原文即可提问；准备原文后，围绕整本书或最多 5 本书对读。有效引用可回到原文，未知引用标记为未验证。</p>
+              <h3>带着个人批注提问</h3>
+              <p>勾选同一篇论文里的批注和对应摘录，只附在本轮问题中。让助手区分你的推测与作者的结论，再点引用核对原文。</p>
+              <a href="/docs/academic-reading.html#用自己的批注提问">查看批注问答示例 →</a>
             </div>
           </article>
 
           <article class="capability-card">
             <span class="capability-number">03</span>
             <div class="capability-copy">
-              <h3>笔记与归档</h3>
-              <p>按章节整理笔记，将有价值的回答归档到“问答集”。支持搜索、继续追问和 Markdown 导出。</p>
+              <h3>从回答创建会话分支</h3>
+              <p>在原讨论里追问样本偏差，从同一条回答另开分支，专门核对统计方法。单书会话、归档续问和多书工作台都支持分支。</p>
+              <a href="/docs/academic-reading.html#从一条回答分开讨论">查看分支保存位置 →</a>
             </div>
           </article>
         </div>
@@ -315,6 +373,8 @@
         <div class="format-intro">
           <p class="section-kicker">支持格式</p>
           <h2 id="formats-title">常用格式，统一阅读。</h2>
+          <p>读论文，也读电子书。通过目录和搜索找到原文，保存摘录，下次打开时从上次的位置继续读。</p>
+          <p>准备好原文后，可以对读最多 5 本书，按章节生成笔记，将回答归档到“问答集”，再导出 Markdown。</p>
         </div>
         <div class="format-list" aria-label="支持的书籍格式">
           <article>
@@ -334,7 +394,7 @@
             <span>通过本机 Calibre 转换无 DRM 文件</span>
           </article>
         </div>
-        <p class="format-note">扫描 PDF 可直接浏览；图片提问、原文解析与 OCR 需配置相应服务，处理由你主动开始。<a href="/docs/pdf.html">查看 PDF 与 OCR 使用说明 →</a></p>
+        <p class="format-note">扫描 PDF 可直接浏览。图片提问、原文解析与 OCR 需配置相应服务。即使只翻译几页，首次准备原文时也可能处理整份 PDF。<a href="/docs/pdf.html">查看 PDF 与 OCR 使用说明 →</a></p>
       </section>
 
       <section class="final-cta shell" aria-labelledby="cta-title">
@@ -370,6 +430,6 @@
       </div>
       <p class="footer-copy">© 2026 LLM Reader</p>
     </footer>
-    <script src="./script.js?v=reader-preview-1" defer></script>
+    <script src="./script.js?v=academic-1" defer></script>
   </body>
 </html>

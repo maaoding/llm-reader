@@ -19,7 +19,12 @@ Node.js 范围与 pnpm 固定版本以 [package.json](../package.json) 为准；
 
 书库备份与恢复由 `library-backup-files.ts` 管理快照、文件摘要和结构校验，`library-storage.ts` 管理恢复预览与目录切换。初始书库仍位于用户资料目录；恢复后，`library-state.json` 指向同目录下的独立 `restored-*` 书库，原目录不删除。书籍、SQLite 和服务凭据使用当前书库目录，Chromium/`safeStorage` 上下文继续使用原用户资料目录。读配置的评测脚本必须先解析当前书库，不能在恢复后回退读取旧配置。
 
-恢复先在独立目录校验全部文件，再原子更新当前书库指针；启动时再次校验尚未确认的恢复，在 React 挂载前应用白名单偏好，成功后确认。启动校验失败回退到保留的书库和偏好。备份格式 v1 要求当前数据库结构，拒绝未知迁移版本、额外数据库结构、SQLite 边车文件及不合法路径。备份中的服务配置表为空，文件中不包含凭据；原始快照只短暂保存在当前资料目录内。相关测试为 `backend-library-backup.test.ts`、`ui-library-backup.test.ts` 和 `library-backup.spec.ts`，Windows 原子切换与安装交付另行验收。
+恢复先在独立目录校验全部文件，再原子更新当前书库指针。启动时再次校验尚未确认的恢复，在 React 挂载前应用白名单偏好，成功后确认。区分以下两条路径。
+
+- **手动导入**要求备份格式 v1 且数据库结构版本与当前应用一致。拒绝未知迁移版本、额外数据库结构、SQLite 边车文件及不合法路径。
+- **启动校验**还接受结构版本 23，覆盖 v1.4 或 v1.5 已切换到恢复目录、首次重启前遇到应用升级的情况。按原版本验证文件和数据库结构，通过后再迁移。恢复目录校验失败时，先验证保留的原书库再回退。若两者都未通过，保留现有指针。
+
+备份中的服务配置表为空，文件中不包含凭据。原始快照只短暂保存在当前资料目录内。相关测试为 `backend-library-backup.test.ts`、`ui-library-backup.test.ts` 和 `library-backup.spec.ts`，Windows 原子切换与安装交付另行验收。
 
 重装依赖后若 `pnpm dev` 提示 Electron 安装不完整，先手动运行 `node node_modules/electron/install.js` 下载项目固定版本的二进制。云端代理环境的下载方式见[开发环境说明](development-environment.md)。
 
@@ -35,6 +40,9 @@ Node.js 范围与 pnpm 固定版本以 [package.json](../package.json) 为准；
 | `use-provider-connection` | 服务配置恢复、连接检查与版本校验，忽略旧服务的检测结果 |
 | `use-conversation-requests` | 两路并发、先进先出的请求队列、流式事件和取消清理 |
 | `use-conversation-sessions` | 会话恢复、可渲染的加载状态和保存顺序 |
+| `use-question-notes`、`QuestionNotes` | 单书与归档续问选择批注、核对摘录，重新生成时比较历史副本 |
+| `BranchButton` | 确认分支起点、会话替换和缺失文献，交由对应会话或工作台创建分支 |
+| `TranslationPanel`、`TranslationControls`、`use-translation` | 选择范围、预览发送内容、逐段对照、术语表与任务暂停 |
 | `use-reader-search` | 书内查询、PDF 索引回退，以及切书和切换阅读模式时的结果失效 |
 | `llm-event-buffer` | 对话与工作台共用的流式片段合并、控制事件顺序和缓冲清理 |
 
@@ -166,7 +174,7 @@ PDF 打开或缩放布局变化时，可在桌面环境中运行 `pnpm bench:pdf
 
 `pnpm build:win --publish never` 在 `release/` 生成供自行使用的未签名 x64 NSIS 安装包。两种构建均关闭发布配置，产物不含 GitHub 更新配置或元数据。复用已验证的 `out/` 时，可直接调用 `pnpm exec electron-builder --win appx --x64 --publish never --config.directories.output=<空目录>`。验证 NSIS 时将目标改为 `nsis`，使用另一个空目录。
 
-GitHub 后续只发布源码标签，`vX.Y.Z` 对应商店 AppX `X.Y.Z.0`。已上架的 `1.4.0.0` 使用独立快照，见[商店首版源码与发布准备](releases/store-v1.4.0.0.md)。先公开对应源码标签并核对匿名下载，再更新商店商品页和官网链接。
+商店首版 `1.4.0.0` 使用已公开的独立源码标签 `store-v1.4.0.0`，见[首版源码与核验记录](releases/store-v1.4.0.0.md)。后续版本以 GitHub 源码标签 `vX.Y.Z` 对应商店 AppX `X.Y.Z.0`。发布时先公开对应源码标签并核对匿名下载，再更新商店商品页和官网链接。
 
 ## 持续集成与商店验收
 
@@ -191,6 +199,8 @@ node scripts/validate-restore-relaunch.mjs --root release/store --executable "re
 `tests/e2e/support/reader-test.ts` 提供带独立启动、清理预算的 Electron fixture，目前用于取材回归。业务断言仍受用例超时约束；窗口启动缓慢或测试失败时，由 fixture 清理隔离进程和资料。PDF 缩放用例等待页面的 `aria-busy` 恢复为 `false` 后再检查文字层，避免把窗口尺寸变化误当成绘制完成。
 
 ## 官网与使用文档
+
+首页的[双语阅读](https://llm-reader.maaoding.icu/#bilingual-demo)和[问答与溯源](https://llm-reader.maaoding.icu/#reader-demo-panel)使用本页预设内容。手册直接链接这两个锚点。修改演示时可运行 `pnpm test tests/unit/site.test.ts`，并在桌面和手机视口检查直接打开链接、切换演示、按需重译和引用跳转。
 
 官网首页和 VitePress 用户手册使用同一份 GitHub Pages 部署产物：
 

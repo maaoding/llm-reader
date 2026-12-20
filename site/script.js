@@ -20,6 +20,7 @@ if (demo) {
   const passages = new Map(Array.from(demo.querySelectorAll('[data-demo-passage]'),
     (target) => [target.dataset.demoPassage, { text: target.textContent, target }]))
   const closePreview = enablePassagePreview(demo, passages, bookTitle, chapter, jumpToPassage)
+  enableExamples(closePreview)
   const fullscreen = find('button[data-demo-fullscreen]')
   const openAssistant = find('[data-demo-open-assistant]')
   const closeAssistant = find('[data-demo-close-assistant]')
@@ -641,6 +642,72 @@ if (demo) {
 function excerpt(text, limit) {
   const characters = Array.from(text)
   return characters.length > limit ? characters.slice(0, limit).join('') + '…' : text
+}
+
+function enableExamples(closePreview) {
+  const picker = document.querySelector('.demo-switch')
+  const paper = document.querySelector('#bilingual-demo')
+  const buttons = picker.querySelectorAll('button')
+  function show(id) {
+    closePreview()
+    for (const button of buttons) {
+      const target = document.getElementById(button.getAttribute('aria-controls'))
+      target.hidden = target.id !== id
+      button.setAttribute('aria-pressed', String(!target.hidden))
+    }
+  }
+  // Keep the original reader anchor used by existing links in the manual.
+  const linkedExamples = new Map([['#reader-demo-panel', 'citation-demo'], ['#bilingual-demo', 'bilingual-demo']])
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      const id = button.getAttribute('aria-controls')
+      show(id)
+      window.history.replaceState(null, '', id === paper.id ? '#bilingual-demo' : '#reader-demo-panel')
+    })
+  }
+  window.addEventListener('hashchange', () => {
+    const id = linkedExamples.get(window.location.hash)
+    if (!id) return
+    show(id)
+    picker.scrollIntoView({ block: 'start' })
+  })
+  picker.hidden = false
+  show(linkedExamples.get(window.location.hash) ?? paper.id)
+  enableBilingualReading(paper)
+}
+
+function enableBilingualReading(paper) {
+  const modes = paper.querySelectorAll('[data-mode]')
+  function read(mode) {
+    paper.dataset.reading = mode
+    for (const button of modes) button.setAttribute('aria-pressed', String(button.dataset.mode === mode))
+  }
+  for (const button of modes) button.addEventListener('click', () => read(button.dataset.mode))
+
+  const term = paper.querySelector('[data-term]')
+  const change = paper.querySelector('[data-change-term]')
+  const apply = paper.querySelector('[data-retranslate]')
+  const status = paper.querySelector('[role="status"]')
+  const translations = paper.querySelectorAll('.paper-translation mark')
+  const alternate = () => term.textContent === '外在效度' ? '外部效度' : '外在效度'
+  function setPending(pending) {
+    paper.toggleAttribute('data-pending', pending)
+    apply.hidden = !pending
+    change.textContent = pending ? '撤销修改' : '改用「' + alternate() + '」'
+  }
+  change.addEventListener('click', () => {
+    term.textContent = alternate()
+    const pending = term.textContent !== translations[0].textContent
+    setPending(pending)
+    status.textContent = pending ? '第 1、3 段的术语已变更，确认重译后才会替换旧译。' : '已撤销术语修改，译文保持不变。'
+  })
+  apply.addEventListener('click', () => {
+    for (const translation of translations) translation.textContent = term.textContent
+    if (paper.dataset.reading === 'original') read('bilingual')
+    setPending(false)
+    status.textContent = '第 1、3 段已改用「' + term.textContent + '」，第 2 段保持不变。'
+    change.focus({ preventScroll: true })
+  })
 }
 
 function enablePassagePreview(demo, passages, bookTitle, chapter, onJump) {

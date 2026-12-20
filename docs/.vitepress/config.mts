@@ -6,7 +6,7 @@ export default defineConfig({
   lang: 'zh-CN',
   title: 'LLM Reader',
   titleTemplate: ':title · LLM Reader',
-  description: 'LLM Reader 使用文档：安装、阅读、配置模型、PDF 与 OCR，以及用原文核对回答。',
+  description: '用 LLM Reader 阅读论文和电子书，逐段对照译文、统一术语、带着批注提问并核对原文。',
   base: '/docs/',
   srcDir: 'manual',
   cleanUrls: false,
@@ -42,7 +42,7 @@ export default defineConfig({
         ]
       },
       {
-        text: '问答与笔记',
+        text: '学术阅读与问答',
         items: [
           { text: '提问与核对引用', link: '/asking' },
           { text: '批注、分支与双语阅读', link: '/academic-reading' },

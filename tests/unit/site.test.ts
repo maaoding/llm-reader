@@ -10,8 +10,8 @@ const script = readFileSync(resolve(siteRoot, 'script.js'), 'utf8')
 const copySource = readFileSync(resolve('src/shared/copy.md'), 'utf8')
 const document = new JSDOM(html).window.document
 
-function startDemo() {
-  const runtime = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true })
+function startDemo(hash = '#reader-demo-panel') {
+  const runtime = new JSDOM(html, { url: 'https://llm-reader.maaoding.icu/' + hash, runScripts: 'outside-only', pretendToBeVisual: true })
   const { window } = runtime
   window.matchMedia = () => ({ matches: false }) as MediaQueryList
   window.HTMLElement.prototype.scrollTo = vi.fn()
@@ -47,6 +47,66 @@ describe('static product website', () => {
     }
   })
 
+  it('pairs each source paragraph with its translation and keeps the old text until retranslation', () => {
+    const { window, get } = startDemo('')
+    try {
+      const example = get('#bilingual-demo')
+      const change = get('[data-change-term]')
+      const apply = get('[data-retranslate]')
+      const paragraphs = () => Array.from(example.querySelectorAll('li [lang="en"] + .paper-translation'), (p) => p.textContent)
+      const before = paragraphs()
+      expect(example.hidden).toBe(false)
+      expect(get('#citation-demo').hidden).toBe(true)
+      expect(example.dataset.reading).toBe('bilingual')
+      expect(before).toHaveLength(3)
+      expect(apply.hidden).toBe(true)
+      change.click()
+      expect(get('[data-term]').textContent).toBe('外部效度')
+      expect(paragraphs()).toEqual(before)
+      expect(apply.hidden).toBe(false)
+      change.click()
+      expect(apply.hidden).toBe(true)
+      expect(get('[data-term]').textContent).toBe('外在效度')
+
+      get('[data-mode="translated"]').click()
+      expect(example.dataset.reading).toBe('translated')
+      get('[data-mode="original"]').click()
+      expect(get('.paper-modes [aria-pressed="true"]').dataset.mode).toBe('original')
+      change.click()
+      apply.click()
+      expect(example.dataset.reading).toBe('bilingual')
+      expect(paragraphs()).toEqual(before.map((text) => text?.replace('外在效度', '外部效度')))
+      expect(example.querySelectorAll('.paper-translation mark')).toHaveLength(2)
+      expect(window.document.activeElement).toBe(change)
+      change.click()
+      apply.click()
+      expect(paragraphs()).toEqual(before)
+    } finally {
+      window.close()
+    }
+  })
+
+  it('opens the linked citation demo and preserves both examples when switching', () => {
+    const { window, get } = startDemo()
+    try {
+      expect(get('#citation-demo').hidden).toBe(false)
+      get('[data-demo-explain]').click()
+      get('.demo-citation').click()
+      expect(get('#demo-source-preview').hidden).toBe(false)
+      get('[aria-controls="bilingual-demo"]').click()
+      expect(window.location.hash).toBe('#bilingual-demo')
+      expect(get('#demo-source-preview').hidden).toBe(true)
+      get('[data-change-term]').click()
+      get('[aria-controls="citation-demo"]').click()
+      expect(window.location.hash).toBe('#reader-demo-panel')
+      expect(get('[data-demo-turns]').children).toHaveLength(1)
+      get('[aria-controls="bilingual-demo"]').click()
+      expect(get('[data-retranslate]').hidden).toBe(false)
+    } finally {
+      window.close()
+    }
+  })
+
   it('offers Store purchase and source build instructions at both installation entrances', () => {
     const store = 'https://apps.microsoft.com/detail/9PL7FB24VJMV'
     const build = '/docs/build-from-source.html'
@@ -62,12 +122,11 @@ describe('static product website', () => {
     }
     const sourceGuide = readFileSync(resolve('docs/manual/build-from-source.md'), 'utf8')
     const releaseRecord = readFileSync(resolve('docs/releases/store-v1.4.0.0.md'), 'utf8')
-    const pendingTag = '`store-v1.4.0.0`（待公开）'
-    const tagIsPending = releaseRecord.includes(pendingTag)
     const tagLink = '](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0)'
     expect(sourceGuide).toContain('](https://github.com/maaoding/llm-reader/tags)')
-    expect(sourceGuide.includes(pendingTag)).toBe(tagIsPending)
-    expect(sourceGuide.includes(tagLink)).toBe(!tagIsPending)
+    expect(sourceGuide).toContain(tagLink)
+    expect(releaseRecord).toContain(tagLink)
+    expect(releaseRecord).toContain('已在 GitHub 公开')
   })
 
   it('ships a desktop-shaped Reader demo built from markup instead of screenshots', () => {

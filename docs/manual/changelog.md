@@ -13,9 +13,11 @@ description: 查看 LLM Reader 源码版与 Windows 商店版的功能变化、�
 
 [v1.6.0 版本说明](./releases/v1.6.0.md) · [批注、分支与双语阅读](./academic-reading.md) · [升级和旧备份](./faq.md#如何备份和恢复书库)
 
+在[双语阅读演示](https://llm-reader.maaoding.icu/#bilingual-demo)里，把 *external validity* 的译法从“外在效度”改为“外部效度”。确认重译后，包含该术语的两段会更新，另一段保留原译。
+
 ## v1.5.0 源码版 {#v1-5-0}
 
-以下操作在早期手册中标为“开发版”。[查看 v1.5.0 源码](https://github.com/maaoding/llm-reader/tree/v1.5.0)
+以下功能已包含在 [v1.5.0 源码](https://github.com/maaoding/llm-reader/tree/v1.5.0)中。
 
 <a id="开发版"></a>
 

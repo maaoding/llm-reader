@@ -26,7 +26,7 @@ v1.6.0 的批注问答、会话分支和双语阅读见[学术阅读指南](manu
 | --- | --- | --- |
 | `1.6.0.0` | [v1.6.0](https://github.com/maaoding/llm-reader/tree/v1.6.0) | [源码版说明](releases/v1.6.0.md) |
 | `1.5.0.0` | [v1.5.0](https://github.com/maaoding/llm-reader/tree/v1.5.0) | [版本变化](manual/changelog.md#v1-5-0) |
-| `1.4.0.0` | [`store-v1.4.0.0`](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) | [源码快照与发布准备](releases/store-v1.4.0.0.md) |
+| `1.4.0.0` | [`store-v1.4.0.0`](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) | [首版源码与核验记录](releases/store-v1.4.0.0.md) |
 
 表中版本号用于匹配源码与包。商店上架与更新进度以 Microsoft Store 为准。
 
@@ -58,9 +58,9 @@ v1.6.0 的批注问答、会话分支和双语阅读见[学术阅读指南](manu
 
 ### 维护方式
 
-- 用户操作说明维护在 `docs/manual/`；README 与官网首页提供入口。手册首页与[侧栏配置](.vitepress/config.mts)使用相同分组：开始使用、问答与笔记、可选增强、帮助与更新。
+- 用户操作说明维护在 `docs/manual/`，README 与官网首页提供入口。手册首页与[侧栏配置](.vitepress/config.mts)按开始使用、学术阅读与问答、可选增强、帮助与更新分组。
 - 新增或调整教程时，同时检查手册首页、侧栏和相关页面的链接。公开页面使用 `/docs/*.html` 地址；调整分组时保留已有文件名和 URL。
-- 发布说明原文维护在 `docs/releases/`，由 `docs/manual/releases/` 下的页面通过 include 引用。发布新版时同步版本入口、官网更新日志、手册首页与本页版本表。[v1.4.0 线上版本页](https://llm-reader.maaoding.icu/docs/releases/v1.4.0.html)
+- 发布说明原文维护在 `docs/releases/`，由 `docs/manual/releases/` 下的页面通过 include 引用。发布新版时同步版本入口、官网更新日志、手册首页与本页版本表。[v1.6.0 线上版本页](https://llm-reader.maaoding.icu/docs/releases/v1.6.0.html)
 - VitePress 只构建 `docs/manual/`。开发指南、协议参考和验收记录留在仓库，由官网“开发者资料”入口访问；主题与配置位于 `docs/.vitepress/`。
 - 官网页面、导航、资源、被手册 include 引用的内容或网站构建配置变化时，运行 `pnpm site:build` 检查页面、站内链接、资源、锚点与站点地图。仅修改产品契约、项目约定或仓库开发指南时核对内容、相对链接、编码和最终差异，运行 `git diff --check`，不默认构建官网。被忽略的本地文档另做修改前后比较。完整规则见[按影响范围验证](development.md#按影响范围验证)。本地验证选择不改变现有 CI 的路径触发规则。
 - 单次任务日志、截图和阶段报告放在忽略目录 `output/` 或 `tmp/`，交付摘要记录在 PR 或对应版本验收中。
