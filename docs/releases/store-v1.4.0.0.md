@@ -5,7 +5,7 @@
 | 字段 | 值 |
 | --- | --- |
 | Microsoft Store 商品 | [LLM Reader](https://apps.microsoft.com/detail/9PL7FB24VJMV) |
-| 源码标签 | `store-v1.4.0.0`（待公开） |
+| 源码标签 | [`store-v1.4.0.0`](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) |
 | 应用版本 / AppX 版本 | `1.4.0` / `1.4.0.0` |
 | 包身份 | `1C124951.LLMReader` |
 | 发布者 | `CN=9EF5245E-A210-44E8-AC98-8F1FC24678DD`（马奥丁） |

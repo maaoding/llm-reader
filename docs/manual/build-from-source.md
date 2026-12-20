@@ -9,9 +9,13 @@ LLM Reader 的源码按 GPL-3.0-or-later 提供。Windows x64 官方预编译版
 
 ## 下载对应版本
 
-| Microsoft Store 包 | 源码标签 |
+根据应用版本选择标签。下表列出源码与 AppX 版本的对应关系，商店上架时间由 Microsoft Store 单独管理。
+
+| AppX 版本 | 源码标签 |
 | --- | --- |
-| `1.4.0.0` | `store-v1.4.0.0`（待公开） |
+| `1.6.0.0` | [`v1.6.0`](https://github.com/maaoding/llm-reader/tree/v1.6.0) |
+| `1.5.0.0` | [`v1.5.0`](https://github.com/maaoding/llm-reader/tree/v1.5.0) |
+| `1.4.0.0` | [`store-v1.4.0.0`](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) |
 | 后续 `X.Y.Z.0` | `vX.Y.Z` |
 
 商店首版使用独立源码快照，历史标签 `v1.4.0` 对应旧 GitHub 安装版。快照的源码树与校验值见[商店首版源码记录](https://github.com/maaoding/llm-reader/blob/main/docs/releases/store-v1.4.0.0.md)。

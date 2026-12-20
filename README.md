@@ -16,9 +16,9 @@
   <a href="https://llm-reader.maaoding.icu/docs/">使用文档</a>
 </p>
 
-当前 Microsoft Store 版（AppX **1.4.0.0**）支持摘录整理、会话 Markdown 导出与书库备份。[历史 GitHub 安装版 v1.4.0 发布说明](https://llm-reader.maaoding.icu/docs/releases/v1.4.0.html)
+**[v1.6.0 源码版](docs/releases/v1.6.0.md)** 支持带着个人批注提问、从回答创建会话分支，以及按章节或自选范围翻译文献。可逐段对照双语原文，并用术语表统一译法。
 
-开发版已加入书内引用预览、跨书搜索最近对话和阅读页按含义查找。[开发进展与使用方法](https://llm-reader.maaoding.icu/docs/changelog.html#开发版)
+商店版由 Microsoft Store 单独更新，功能取决于已安装的版本。[各版本变化](https://llm-reader.maaoding.icu/docs/changelog.html) · [学术阅读操作指南](https://llm-reader.maaoding.icu/docs/academic-reading.html)
 
 ## 核心功能
 
@@ -32,7 +32,7 @@
 ## 安装与使用
 
 - Windows x64 预编译版可在 Microsoft Store 购买，后续更新由商店管理。也可以按 GPL-3.0-or-later 许可从源码构建。
-- 旧 GitHub 安装版切换到商店版时，请先备份书库，再按[迁移步骤](docs/manual/faq.md#如何从旧-github-安装版迁移到商店版)恢复。
+- 切换安装渠道前，请先核对[备份兼容性与迁移步骤](docs/manual/faq.md#如何从旧-github-安装版迁移到商店版)。v1.6.0 可升级本机书库，手动导入要求备份和应用的数据库结构版本相同。
 - MOBI/AZW3 导入需本机已安装 [Calibre](https://calibre-ebook.com/)，仅支持无 DRM 文件。
 
 导入书籍即可阅读。想使用 AI 时，先配置 OpenAI 兼容或 Anthropic / Claude 模型，再选中原文提问；整本书或多书问答需要先完成“本书准备 → 原文准备”。章节笔记和检索增强均为可选。

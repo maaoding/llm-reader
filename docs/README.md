@@ -18,13 +18,17 @@
 
 ## 发布记录
 
-开发版新增的阅读操作（阅读全屏、扫描页原图划词、书内引用预览等）见[手册更新日志](manual/changelog.md#开发版)。
+v1.6.0 的批注问答、会话分支和双语阅读见[学术阅读指南](manual/academic-reading.md)。各版本变化见[手册更新日志](manual/changelog.md)。
 
 官方预编译版通过 [Microsoft Store](https://apps.microsoft.com/detail/9PL7FB24VJMV) 分发。GitHub 后续只发布源码标签 `vX.Y.Z`，对应商店包 `X.Y.Z.0`。发布说明记录版本变化，验收记录说明当时执行的检查及限制。历史安装包保存在 [GitHub Releases](https://github.com/maaoding/llm-reader/releases)。
 
-| 商店包 | 源码标签 | 记录 |
+| 对应包版本 | 源码标签 | 记录 |
 | --- | --- | --- |
-| `1.4.0.0` | `store-v1.4.0.0`（待公开） | [源码快照与发布准备](releases/store-v1.4.0.0.md) |
+| `1.6.0.0` | [v1.6.0](https://github.com/maaoding/llm-reader/tree/v1.6.0) | [源码版说明](releases/v1.6.0.md) |
+| `1.5.0.0` | [v1.5.0](https://github.com/maaoding/llm-reader/tree/v1.5.0) | [版本变化](manual/changelog.md#v1-5-0) |
+| `1.4.0.0` | [`store-v1.4.0.0`](https://github.com/maaoding/llm-reader/tree/store-v1.4.0.0) | [源码快照与发布准备](releases/store-v1.4.0.0.md) |
+
+表中版本号用于匹配源码与包。商店上架与更新进度以 Microsoft Store 为准。
 
 ### 历史 GitHub 发布
 

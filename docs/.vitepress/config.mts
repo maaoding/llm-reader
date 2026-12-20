@@ -45,6 +45,7 @@ export default defineConfig({
         text: '问答与笔记',
         items: [
           { text: '提问与核对引用', link: '/asking' },
+          { text: '批注、分支与双语阅读', link: '/academic-reading' },
           { text: '章节笔记与问答集', link: '/notes' }
         ]
       },
