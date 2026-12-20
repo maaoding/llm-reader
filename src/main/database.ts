@@ -123,7 +123,15 @@ export interface ProviderProfileRecord {
   headers_secret?: Uint8Array | null
 }
 
-/** SQL history is exported for upgrade fixtures; production always applies the full sequence. */
+// Keep the exact DDL shared with the read-only restore schema check.
+export const migrationTableSql = `
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at TEXT NOT NULL
+      ) STRICT;
+    `
+
+/** Active databases always apply the full sequence. */
 export const migrations = [
   `
     CREATE TABLE books (
@@ -764,12 +772,7 @@ export class AppDatabase {
   }
 
   private migrate(): void {
-    this.connection.exec(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-      ) STRICT;
-    `)
+    this.connection.exec(migrationTableSql)
 
     const current = this.connection
       .prepare('SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations')

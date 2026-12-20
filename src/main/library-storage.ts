@@ -8,7 +8,7 @@ import { copy } from '@shared/copy'
 import type { AppDatabase } from './database'
 import { AppError } from './errors'
 import { atomicJson, busyBackup, createBackupPackage, inspectBackup, invalidBackup,
-  regularDirectory, stageBackup, syncDirectory, validateStoredDatabase } from './library-backup-files'
+  regularDirectory, stageBackup, syncDirectory, validatePendingRestore, validateRollbackDatabase } from './library-backup-files'
 
 const storeId = z.string().regex(/^restored-[a-f0-9-]{36}$/u).nullable()
 const preferences = z.record(z.string(), z.string())
@@ -42,7 +42,7 @@ export class LibraryStorage {
       try {
         await regularDirectory(storage.directory)
         // A restore has not been used yet: validate before allowing application migrations/writes.
-        if (storage.state.pending && storage.state.previous) await inspectBackup(storage.directory)
+        if (storage.state.pending && storage.state.previous) await validatePendingRestore(storage.directory)
         else {
           const database = await lstat(join(storage.directory, 'reader.sqlite3'))
           if (!database.isFile() || database.isSymbolicLink()) throw invalidBackup()
@@ -52,7 +52,7 @@ export class LibraryStorage {
         const previous = storage.state.previous
         const previousDirectory = previous.current ? join(userData, previous.current) : userData
         await regularDirectory(previousDirectory)
-        await validateStoredDatabase(join(previousDirectory, 'reader.sqlite3'))
+        await validateRollbackDatabase(join(previousDirectory, 'reader.sqlite3'))
         await storage.commit({ version: 1, current: previous.current,
           pending: { token: randomUUID(), values: previous.preferences } })
         storage.rolledBack = true

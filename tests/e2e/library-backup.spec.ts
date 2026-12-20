@@ -2,6 +2,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { makeLegacyRestore, useLegacyLibrarySchema } from '../unit/support/legacy-restore'
 import { cleanupE2eWorkspace, createE2eWorkspace, launchReader } from './support/electron-app'
 import { enterReading, resizeWorkspace, showLibrary } from './support/workspace'
 
@@ -17,8 +18,10 @@ async function openBackup(page: Page): Promise<void> {
   await expect(page.getByTestId('backup-create')).toBeEnabled()
 }
 
-for (const [theme, width, height, scale] of [['light', 1180, 800, 100], ['dark', 940, 600, 125]] as const) {
-  test(`backs up and restores a saved workspace at ${theme}/${width}/${scale}`, async () => {
+for (const [theme, width, height, scale, upgrade] of [
+  ['light', 1180, 800, 100, false], ['dark', 940, 600, 125, false], ['light', 1180, 800, 100, true]
+] as const) {
+  test(`backs up and restores a saved workspace at ${theme}/${width}/${scale}${upgrade ? ' across an upgrade' : ''}`, async () => {
     test.setTimeout(90_000)
     const workspace = await createE2eWorkspace('llm-reader-backup-')
     const source = join(workspace.root, '往返恢复.txt'), backups = join(workspace.root, 'backups')
@@ -92,6 +95,15 @@ for (const [theme, width, height, scale] of [['light', 1180, 800, 100], ['dark',
         expect(receipt.executable).toBe(process.env.LLM_READER_E2E_EXECUTABLE)
       }
 
+      if (upgrade) {
+        // The old app exited after activation and the OS updated it before it relaunched.
+        const pending = JSON.parse(await readFile(join(workspace.userData, 'library-state.json'), 'utf8'))
+        expect(pending.current).toMatch(/^restored-[a-f0-9-]{36}$/u)
+        await makeLegacyRestore(join(workspace.userData, pending.current))
+        const previous = new DatabaseSync(join(workspace.userData, 'reader.sqlite3'), { allowExtension: false })
+        try { useLegacyLibrarySchema(previous) } finally { previous.close() }
+      }
+
       // The real app exits after saving the active pointer; the test owns its next launch.
       launched = await launchReader({ userData: workspace.userData, env: { LLM_READER_E2E_NO_RELAUNCH: '1' } })
       application = launched.application; page = launched.page
@@ -117,6 +129,11 @@ for (const [theme, width, height, scale] of [['light', 1180, 800, 100], ['dark',
       const state = JSON.parse(await readFile(join(workspace.userData, 'library-state.json'), 'utf8'))
       expect(state.current).toMatch(/^restored-/u)
       expect(state.pending).toBeUndefined()
+      if (upgrade) {
+        const migrated = new DatabaseSync(join(workspace.userData, state.current, 'reader.sqlite3'), { readOnly: true })
+        try { expect(migrated.prepare('SELECT count(*) AS n FROM translation_last_range').get()?.n).toBe(0) }
+        finally { migrated.close() }
+      }
       const original = new DatabaseSync(join(workspace.userData, 'reader.sqlite3'), { readOnly: true })
       try { expect(original.prepare('SELECT draft FROM book_sessions WHERE book_id = ?').get(bookId)?.draft).toBe('恢复前的另一份草稿') }
       finally { original.close() }

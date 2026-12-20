@@ -9,7 +9,7 @@ import { z } from 'zod'
 import type { LibraryBackupSummary, LibraryPreferences } from '@shared/contracts'
 import { parseLibraryPreferences } from '@shared/library-preferences'
 import { copy } from '@shared/copy'
-import { AppDatabase, migrations } from './database'
+import { type AppDatabase, migrations, migrationTableSql } from './database'
 import { AppError } from './errors'
 
 const fileSchema = z.object({ path: z.string().regex(/^(reader\.sqlite3|preferences\.json|library\/[a-f0-9]{64}\.(epub|txt|pdf))$/u),
@@ -18,8 +18,11 @@ const count = z.number().int().nonnegative().max(100_000_000)
 const summarySchema = z.object({ createdAt: z.iso.datetime(), appVersion: z.string().min(1).max(64),
   books: count, highlights: count, insights: count, sessions: count, workbenches: count,
   bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict()
+// v1.4 and v1.5 can have already activated a restore when an update replaces the executable.
+// Only startup may finish that restore or return to its previous library.
+const startupSchemas = [migrations.length, 23] as const
 const manifestSchema = z.object({ format: z.literal('llm-reader-library'), version: z.literal(1),
-  schemaVersion: z.literal(migrations.length), credentialsIncluded: z.literal(false),
+  schemaVersion: z.literal(startupSchemas), credentialsIncluded: z.literal(false),
   summary: summarySchema, files: z.array(fileSchema).min(2).max(100_002) }).strict()
 export type BackupManifest = z.infer<typeof manifestSchema>
 
@@ -94,16 +97,28 @@ async function boundedJson(path: string, limit: number): Promise<{ value: unknow
 function schemaIdentity(db: DatabaseSync): string {
   return JSON.stringify(db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name').all())
 }
-let expectedSchema: string | undefined
-function validateDatabase(db: DatabaseSync): void {
-  if (!expectedSchema) {
-    const reference = new AppDatabase(':memory:')
-    try { expectedSchema = schemaIdentity(reference.connection) } finally { reference.close() }
-  }
+type SchemaVersion = BackupManifest['schemaVersion']
+const schemas = new Map<SchemaVersion, string>()
+function expectedSchema(version: SchemaVersion): string {
+  const cached = schemas.get(version)
+  if (cached) return cached
+  const reference = new DatabaseSync(':memory:', { allowExtension: false })
+  try {
+    reference.exec(migrationTableSql)
+    for (const sql of migrations.slice(0, version)) reference.exec(sql)
+    const identity = schemaIdentity(reference)
+    schemas.set(version, identity)
+    return identity
+  } finally { reference.close() }
+}
+
+function validateDatabase(db: DatabaseSync, allowed: readonly SchemaVersion[] = [migrations.length]): void {
   // Reject altered schemas/triggers before executing queries or opening through migrations.
-  if (schemaIdentity(db) !== expectedSchema) throw invalidBackup()
+  const identity = schemaIdentity(db)
+  const version = allowed.find((candidate) => identity === expectedSchema(candidate))
+  if (version === undefined) throw invalidBackup()
   const versions = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version)
-  if (JSON.stringify(versions) !== JSON.stringify(migrations.map((_, i) => i + 1))) throw invalidBackup()
+  if (versions.length !== version || versions.some((value, index) => value !== index + 1)) throw invalidBackup()
   if (db.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').all().length) throw invalidBackup()
 }
 
@@ -129,7 +144,15 @@ function verifyCounts(manifest: BackupManifest, actual: ReturnType<typeof invent
   }
 }
 
-export async function inspectBackup(directory: string): Promise<{ manifest: BackupManifest; fingerprint: string; preferences: LibraryPreferences }> {
+export function inspectBackup(directory: string) {
+  return verifyBackup(directory, 'import')
+}
+
+export async function validatePendingRestore(directory: string): Promise<void> {
+  await verifyBackup(directory, 'startup')
+}
+
+async function verifyBackup(directory: string, use: 'import' | 'startup'): Promise<{ manifest: BackupManifest; fingerprint: string; preferences: LibraryPreferences }> {
   try {
     await regularDirectory(directory)
     await regularDirectory(join(directory, 'library'))
@@ -142,6 +165,7 @@ export async function inspectBackup(directory: string): Promise<{ manifest: Back
     }
     const input = await boundedJson(join(directory, 'manifest.json'), 32 * 1024 ** 2)
     const manifest = manifestSchema.parse(input.value)
+    if (use === 'import' && manifest.schemaVersion !== migrations.length) throw invalidBackup()
     const paths = new Set(manifest.files.map((file) => file.path))
     if (paths.size !== manifest.files.length || !paths.has('reader.sqlite3') || !paths.has('preferences.json')) throw invalidBackup()
     for (const file of manifest.files) {
@@ -150,7 +174,7 @@ export async function inspectBackup(directory: string): Promise<{ manifest: Back
     }
     const db = new DatabaseSync(join(directory, 'reader.sqlite3'), { readOnly: true, allowExtension: false })
     try {
-      validateDatabase(db)
+      validateDatabase(db, [manifest.schemaVersion])
       if (db.prepare('SELECT count(*) AS n FROM provider_profiles').get()!.n !== 0 || db.prepare('SELECT count(*) AS n FROM knowledge_settings').get()!.n !== 0) throw invalidBackup()
       verifyCounts(manifest, inventory(db))
     } finally { db.close() }
@@ -236,9 +260,9 @@ export async function stageBackup(directory: string, destination: string, finger
   } catch (error) { await rm(destination, { recursive: true, force: true }); throw error }
 }
 
-export async function validateStoredDatabase(path: string): Promise<void> {
+export async function validateRollbackDatabase(path: string): Promise<void> {
   const stat = await lstat(path)
   if (!stat.isFile() || stat.isSymbolicLink()) throw invalidBackup()
   const db = new DatabaseSync(path, { readOnly: true, allowExtension: false })
-  try { validateDatabase(db) } finally { db.close() }
+  try { validateDatabase(db, startupSchemas) } finally { db.close() }
 }

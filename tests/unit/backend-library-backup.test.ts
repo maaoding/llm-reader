@@ -4,11 +4,12 @@ import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { AppDatabase } from '../../src/main/database'
+import { AppDatabase, migrations } from '../../src/main/database'
 import { LibraryService } from '../../src/main/library-service'
 import { createBackupPackage, inspectBackup, type BackupManifest } from '../../src/main/library-backup-files'
 import { LibraryStorage } from '../../src/main/library-storage'
 import { parseLibraryPreferences } from '../../src/shared/library-preferences'
+import { makeLegacyRestore, useLegacyLibrarySchema } from './support/legacy-restore'
 
 const fault = vi.hoisted(() => ({ activation: false, snapshot: false,
   copy: null as 'backup' | 'restore' | null, writtenBytes: 0 }))
@@ -246,6 +247,75 @@ it.each(['database', 'book'] as const)('rolls back a pending restore with a dama
   expect(restarted.rolledBack).toBe(true)
   expect(restarted.directory).toBe(userData)
   expect(restarted.pendingPreferences?.values).toEqual({ 'llm-reader.theme': 'light' })
+})
+
+async function pendingLegacyRestore(alter?: (db: DatabaseSync) => void) {
+  const { userData, packagePath, db, book } = await fixture()
+  const storage = await LibraryStorage.open(userData)
+  const preview = await storage.inspect(packagePath)
+  db.updateBookProgress(book.id, 'txt:40', 0.5, '2026-11-04T00:00:00Z')
+  await storage.restore(preview.token, { 'llm-reader.theme': 'light' })
+  useLegacyLibrarySchema(db.connection)
+  await makeLegacyRestore(storage.directory, alter)
+  return { userData, book, db, directory: storage.directory }
+}
+
+it('finishes an already activated legacy restore across an upgrade without accepting manual legacy imports', async () => {
+  const { userData, directory, book, db } = await pendingLegacyRestore()
+  const before = await readFile(join(directory, 'reader.sqlite3'))
+  await expect(inspectBackup(directory)).rejects.toMatchObject({ code: 'BACKUP_INVALID' })
+  const restarted = await LibraryStorage.open(userData)
+  expect(restarted.rolledBack).toBe(false)
+  expect(restarted.directory).toBe(directory)
+  expect(restarted.pendingPreferences?.values).toEqual(preferences)
+  expect(await readFile(join(directory, 'reader.sqlite3'))).toEqual(before)
+  const restored = new AppDatabase(join(directory, 'reader.sqlite3')); databases.push(restored)
+  expect(restored.connection.prepare('SELECT max(version) AS n FROM schema_migrations').get()?.n).toBe(migrations.length)
+  expect(restored.getStoredBook(book.id)?.lastLocator).toBe('txt:30')
+  expect(restored.getBookSession(book.id)?.draft).toBe('尚未发送的草稿')
+  expect(restored.listProviderProfiles()).toHaveLength(0)
+  await restarted.acknowledgePreferences(restarted.pendingPreferences!.token)
+  const reopened = await LibraryStorage.open(userData)
+  expect(reopened.directory).toBe(directory)
+  expect(reopened.pendingPreferences).toBeNull()
+  expect(db.getStoredBook(book.id)?.lastLocator).toBe('txt:40')
+  expect(db.connection.prepare('SELECT max(version) AS n FROM schema_migrations').get()?.n).toBe(23)
+})
+
+it.each(['trigger', 'migration-gap', 'mismatch', 'unknown', 'sidecar', 'interrupted'] as const)(
+  'preserves the previous legacy library and preferences on a pending restore with %s', async (kind) => {
+    const { userData, directory, book } = await pendingLegacyRestore((db) => {
+      if (kind === 'trigger') db.exec('CREATE TRIGGER unexpected AFTER INSERT ON books BEGIN SELECT 1; END;')
+      if (kind === 'migration-gap') db.exec('DELETE FROM schema_migrations WHERE version = 12')
+    })
+    if (kind === 'mismatch') await changeManifest(directory, (m) => { m.schemaVersion = migrations.length })
+    if (kind === 'unknown') await changeManifest(directory, (m) => { m.schemaVersion -= 1 })
+    if (kind === 'sidecar') await writeFile(join(directory, 'reader.sqlite3-journal'), 'invalid')
+    if (kind === 'interrupted') {
+      // Migration committed, then the process exited before acknowledging the restored preferences.
+      const first = await LibraryStorage.open(userData)
+      expect(first.directory).toBe(directory)
+      new AppDatabase(join(directory, 'reader.sqlite3')).close()
+    }
+    const restarted = await LibraryStorage.open(userData)
+    expect(restarted.rolledBack).toBe(true)
+    expect(restarted.directory).toBe(userData)
+    expect(restarted.pendingPreferences?.values).toEqual({ 'llm-reader.theme': 'light' })
+    const previous = new AppDatabase(join(userData, 'reader.sqlite3')); databases.push(previous)
+    expect(previous.getStoredBook(book.id)?.lastLocator).toBe('txt:40')
+    expect(previous.listProviderProfiles()).toHaveLength(1)
+    await restarted.acknowledgePreferences(restarted.pendingPreferences!.token)
+    expect((await LibraryStorage.open(userData)).pendingPreferences).toBeNull()
+  })
+
+it('leaves the active pointer unchanged when neither legacy database is valid', async () => {
+  const { userData, directory, db } = await pendingLegacyRestore()
+  const pointer = join(userData, 'library-state.json')
+  const before = await readFile(pointer, 'utf8')
+  await writeFile(join(directory, 'preferences.json'), 'corrupt')
+  db.connection.exec('CREATE TABLE unexpected (value TEXT)')
+  await expect(LibraryStorage.open(userData)).rejects.toMatchObject({ code: 'BACKUP_INVALID' })
+  expect(await readFile(pointer, 'utf8')).toBe(before)
 })
 
 it('rejects destinations inside the live store and preserves existing reports', async () => {
