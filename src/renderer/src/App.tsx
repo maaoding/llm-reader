@@ -1091,6 +1091,10 @@ export default function App(): ReactNode {
     }
   }, [dismissResult, pushToast])
 
+  const navigateTranslationPage = useCallback((page: number) => {
+    void navigateToAnchor('pdfpos:' + page + ':0')
+  }, [navigateToAnchor])
+
   const navigateConversationSource = useCallback((anchor: string, chapterTitle?: string): void => {
     if (!adapterRef.current) return
     rememberConversation()
@@ -1932,7 +1936,7 @@ export default function App(): ReactNode {
             key={activeBook.id + ':' + activeDocument?.jobId + ':' + activeDocument?.status}
             book={activeBook} profiles={providerOverview} viewingPage={translationPane === 'page'}
             onPrepare={(trigger) => openPreparation(activeBook.id, trigger)} onConfigure={(trigger) => openSettings('model', trigger)}
-            onPage={(number) => void navigateToAnchor('pdfpos:' + number + ':0')}
+            onPage={navigateTranslationPage}
             onReturn={() => { adapterRef.current?.clearSelection(); setSelection(null); setTranslationPane('open') }}
             onClose={() => { setTranslationPane(null); translationToggleRef.current?.focus({ preventScroll: true }) }} />}
           {ocrReadingOpen && page === 'reading' && activeBook?.format === 'pdf' && bookState === 'ready' && <OcrPageReader

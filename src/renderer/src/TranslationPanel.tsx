@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, Languages, X } from 'lucide-react'
 import type { BookRecord, ProviderOverview, TranslationMode, TranslationRow, TranslationSource } from '@shared/contracts'
-import { copy } from '@shared/copy'
+import { copy, getCopyLanguage, type UiLanguage } from '@shared/copy'
 import { providerIsConfigured } from '@shared/request-settings'
 import { Select } from './Select'
 import { TermList, TranslationGlossary, TranslationSetup } from './TranslationControls'
@@ -26,14 +26,16 @@ function location(row: TranslationSource) {
   return row.heading ? copy('translation.heading') : copy('translation.paragraph', { number: row.paragraph! })
 }
 
-function Passage({ row, display, selected, onSelect, onPage }: {
-  row: TranslationRow; display: Display; selected: boolean; onSelect?: () => void; onPage: () => void
+// Progress replaces only the affected row. Include the language in memo's inputs because copy() reads it globally.
+const Passage = memo(function Passage({ row, display, selected, onSelect, onPage }: {
+  row: TranslationRow; display: Display; uiLanguage: UiLanguage; selected: boolean
+  onSelect?: (id: string) => void; onPage: (row: TranslationRow) => void
 }) {
   return <article className="translation-row" data-unit={row.id} tabIndex={-1}>
     <div className="translation-meta">
       <span>{location(row)}</span>
-      {row.page && <button type="button" className="translation-link" onClick={onPage}>{copy('translation.page')}</button>}
-      {row.outdated && <label><input type="checkbox" disabled={!onSelect} checked={selected} onChange={onSelect} />
+      {row.page && <button type="button" className="translation-link" onClick={() => onPage(row)}>{copy('translation.page')}</button>}
+      {row.outdated && <label><input type="checkbox" disabled={!onSelect} checked={selected} onChange={() => onSelect?.(row.id)} />
         {copy('translation.outdated')}</label>}
     </div>
     {display !== 'translated' && <p className="translation-text" data-heading={row.heading} dir="auto">{row.source}</p>}
@@ -47,10 +49,11 @@ function Passage({ row, display, selected, onSelect, onPage }: {
       </details>}
     </>}
   </article>
-}
+})
 
 export function TranslationPanel({ book, profiles, viewingPage, onPrepare, onConfigure, onPage, onReturn, onClose }: Props) {
   const task = useTranslation(book.id)
+  const uiLanguage = getCopyLanguage()
   const { view, preview, query, loading, running } = task
   const [profileId, setProfileId] = useState(profiles.activeProfileId ?? '')
   const [pane, setPane] = useState<Pane>('setup')
@@ -103,11 +106,15 @@ export function TranslationPanel({ book, profiles, viewingPage, onPrepare, onCon
     }
   }, [display, reading, pane, viewingPage, preview])
 
-  function toggle(id: string) {
+  const visitPage = useCallback((row: TranslationRow) => {
+    position.current = row.id
+    if (row.page) onPage(row.page)
+  }, [onPage])
+  const toggle = useCallback((id: string) => {
     const ids = checked.includes(id) ? checked.filter((entry) => entry !== id) : [...checked, id]
     setChecked(ids)
     setMode(ids.length ? 'selected' : 'remaining')
-  }
+  }, [checked])
   function back() {
     if (preview) void task.cancel()
     else setPane('reading')
@@ -181,9 +188,9 @@ export function TranslationPanel({ book, profiles, viewingPage, onPrepare, onCon
             <div className="translation-meta">{location(row)}</div>
             <p className="translation-text" dir="auto">{row.source}</p>
             <TermList terms={row.terms} />
-          </article>) : rows.map((row) => <Passage key={row.id} row={row} display={display}
-            selected={selected.includes(row.id)} onSelect={running || loading ? undefined : () => toggle(row.id)}
-            onPage={() => { position.current = row.id; if (row.page) onPage(row.page) }} />)}
+          </article>) : rows.map((row) => <Passage key={row.id} row={row} display={display} uiLanguage={uiLanguage}
+            selected={selected.includes(row.id)} onSelect={row.outdated && !running && !loading ? toggle : undefined}
+            onPage={visitPage} />)}
         </>}
       </div>
       {view && pane === 'reading' && <footer className="translation-bar translation-footer">

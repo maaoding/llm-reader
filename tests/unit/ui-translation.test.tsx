@@ -6,6 +6,7 @@ import type {
   BookRecord, ProviderOverview, TranslationPlan, TranslationProgress, TranslationQuery, TranslationRow,
   TranslationTermEdit, TranslationView
 } from '../../src/shared/contracts'
+import { getCopyLanguage, setCopyLanguage } from '../../src/shared/copy'
 import { TranslationPanel } from '../../src/renderer/src/TranslationPanel'
 
 const profiles: ProviderOverview = {
@@ -99,6 +100,39 @@ it('uses the chosen range and model, previews exact terms, cancels with no reque
   expect(result[0].textContent).not.toContain(translations[1])
   expect([...result[1].querySelectorAll('p')].map((p) => p.textContent)).toEqual([source[1], translations[1]])
   expect(start).toHaveBeenCalledTimes(1)
+})
+
+it('reuses unchanged passages during parent renders and progress but refreshes their localized actions', async () => {
+  const readSource = vi.fn(() => source[0])
+  saved.rows[0] = { ...row(0), get source() { return readSource() } }
+  let finish!: () => void
+  start.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+  const view = render(panel())
+  await open()
+  expect(readSource).toHaveBeenCalled()
+  readSource.mockClear()
+  view.rerender(panel())
+  expect(readSource).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByText('预览发送内容'))
+  fireEvent.click(await screen.findByText('确认并开始翻译'))
+  await screen.findByText('暂停')
+  readSource.mockClear()
+  act(() => update({ ticket: 'ticket', row: completed(1) }))
+  expect(screen.getByText(translations[1])).toBeTruthy()
+  expect(readSource).not.toHaveBeenCalled()
+
+  const language = getCopyLanguage()
+  try {
+    setCopyLanguage('en')
+    view.rerender(panel())
+    const first = within(screen.getAllByRole('article')[0])
+    fireEvent.click(first.getByRole('button', { name: 'View PDF page' }))
+    expect(page).toHaveBeenCalledWith(7)
+  } finally {
+    setCopyLanguage(language)
+    await act(async () => finish())
+  }
 })
 
 it('keeps paragraph order after resizing and switches reading modes at page 8 before a temporary page visit and return', async () => {
