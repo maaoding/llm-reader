@@ -5334,7 +5334,8 @@ button.citation-valid:hover {
 .translation-display { background: var(--paper); color: var(--ink-soft); font-size: calc(var(--ui-label-size) * var(--interface-scale)); }
 .translation-footer { border-top: 1px solid var(--line); border-bottom: none; justify-content: flex-end; }
 .translation-footer select { flex: 1 1 12em; min-width: 0; }
-.translation-body { flex: 1 1 auto; overflow: auto; min-height: 110px; padding: 12px clamp(14px, 5%, 52px) 32px; }
+/* 按剩余高度分配阅读区，避免每段译文到达时重新测量整章的内容高度。 */
+.translation-body { flex: 1 1 0; overflow: auto; min-height: 110px; padding: 12px clamp(14px, 5%, 52px) 32px; }
 .translation-body:focus-visible { outline-offset: -3px; }
 .translation-setup {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13em), 1fr)); gap: 16px;
