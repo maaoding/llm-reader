@@ -363,8 +363,23 @@ export class PdfReaderAdapter implements ReaderAdapter {
     const revision = this.preparedOcrRevision
     const response = revision ? await this.callbacks.readPreparedOcrPage?.(1).catch(() => null) : null
     if (this.capabilityBanner !== banner || this.preparedOcrRevision !== revision) return
-    banner.hidden = response?.status === 'ready' && response.revision === revision
+    this.layoutOcrHint(banner, response?.status === 'ready' && response.revision === revision)
+  }
+
+  private layoutOcrHint(banner: HTMLElement, hidden: HTMLElement['hidden']): void {
+    // Indexing, OCR or a language change can resize the notice above the
+    // document after reading has started. Keep the paper still without
+    // counting this layout adjustment as a new reading position.
+    const scrollTop = this.host.scrollTop
+    const sheet = scrollTop > 0 ? this.pages[0]?.element : undefined
+    const top = sheet?.offsetTop ?? 0
+    banner.textContent = copy('reader.pdfNoText')
+    banner.hidden = hidden
     if (!banner.parentElement) this.root?.insertBefore(banner, this.documentElement)
+    if (sheet) {
+      this.host.scrollTop = scrollTop + sheet.offsetTop - top
+      if (this.lastPosition?.scrollTop === scrollTop) this.lastPosition.scrollTop = this.host.scrollTop
+    }
   }
 
   private loadVisibleOcrPages(): void {
@@ -587,7 +602,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
 
   refreshUiLanguage(): void {
     for (const applyLabel of this.toolbarLabels) applyLabel()
-    if (this.capabilityBanner) this.capabilityBanner.textContent = copy('reader.pdfNoText')
+    if (this.capabilityBanner) this.layoutOcrHint(this.capabilityBanner, this.capabilityBanner.hidden)
     for (const page of this.pages) {
       page.element.setAttribute('aria-label', copy('reader.pdfPage', { number: page.pageNumber }))
       for (const link of page.linkLayerElement.children) link.setAttribute('aria-label', copy('reader.pdfInternalLink'))
@@ -1473,7 +1488,6 @@ export class PdfReaderAdapter implements ReaderAdapter {
       banner.className = 'pdf-capability-banner'
       banner.dataset.testid = 'pdf-no-text-banner'
       banner.setAttribute('role', 'status')
-      banner.textContent = copy('reader.pdfNoText')
       this.capabilityBanner = banner
       void this.refreshOcrHint()
     }

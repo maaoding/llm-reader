@@ -1638,7 +1638,9 @@ button:disabled {
   top: 10px;
   left: 50%;
   width: 0;
+  height: 0;
   display: flex;
+  align-items: flex-start;
   justify-content: center;
 }
 
@@ -1648,7 +1650,6 @@ button:disabled {
   width: max-content;
   align-items: center;
   gap: 4px;
-  margin: 0 0 -34px;
   padding: 4px;
   color: var(--reader-ink-soft);
   background: color-mix(in srgb, var(--reader-header) 94%, transparent);
@@ -1691,12 +1692,13 @@ button:disabled {
   text-align: center;
 }
 
+/* The OCR notice belongs above the first sheet. Its copy must not expand
+   the max-content PDF canvas or cover subsequent pages while reading. */
 .pdf-capability-banner {
-  position: sticky;
-  z-index: 11;
-  top: 48px;
+  contain: inline-size;
+  width: calc(100% - 24px);
   max-width: 620px;
-  margin: 42px auto -74px;
+  margin: 54px auto 0;
   padding: 8px 12px;
   color: var(--reader-ink-soft);
   background: var(--warning-soft);
@@ -1722,6 +1724,10 @@ button:disabled {
   .pdf-document {
     padding-top: 96px;
   }
+}
+
+.pdf-capability-banner:not([hidden]) + .pdf-document {
+  padding-top: 12px;
 }
 
 .pdf-page {

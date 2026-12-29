@@ -923,6 +923,57 @@ test('accepts a local complex academic PDF without committing the source file', 
   }
 })
 
+test('keeps a reading point inside a scanned page across a narrow resize and restart', async () => {
+  test.setTimeout(90_000)
+  const opened = await openFixture(scannedPdf)
+  let { application, page } = opened
+  const readingPoint = () => page.getByTestId('reader-host').evaluate((host) => {
+    const sheet = host.querySelector('.pdf-page')!.getBoundingClientRect()
+    const line = host.getBoundingClientRect().top + Math.min(120, host.clientHeight * 0.25)
+    return { fraction: (line - sheet.top) / sheet.height, height: sheet.height }
+  })
+  try {
+    await expect(page.locator('.reader-surface.is-ready')).toBeVisible()
+    await resizeWorkspace(application, page, 1180, 800)
+    await expect(page.getByTestId('pdf-no-text-banner')).toBeInViewport({ ratio: 1 })
+    await assertFitWidth(page)
+    await page.getByTestId('reader-host').evaluate((host) => {
+      const sheet = host.querySelector<HTMLElement>('.pdf-page')!
+      host.scrollTop = sheet.offsetTop + sheet.offsetHeight * 0.38 - Math.min(120, host.clientHeight * 0.25)
+    })
+    const before = await readingPoint()
+    expect(before.fraction).toBeCloseTo(0.38, 2)
+    const locator = () => page.evaluate(async () => (await window.readerApi.listBooks())[0].lastLocator)
+    await expect.poll(locator, { timeout: 10_000 }).toBe('pdfpos:1:' + Number(before.fraction.toFixed(6)))
+    const saved = await locator()
+    const checkPosition = async () => {
+      await assertFitWidth(page)
+      await expect.poll(async () => {
+        const point = await readingPoint()
+        return Math.abs(before.fraction - point.fraction) * point.height
+      }).toBeLessThan(2)
+      await expect(page.getByTestId('reader-return-button')).toBeHidden()
+      expect(await locator()).toBe(saved)
+    }
+    await resizeWorkspace(application, page, 940, 600)
+    await checkPosition()
+    await expect(page.getByTestId('pdf-no-text-banner')).not.toBeInViewport()
+    await page.getByTestId('reader-settings-button').press('Enter')
+    await expect(page.locator('.pdf-toolbar')).toBeHidden()
+    await checkPosition()
+    const restarted = await restartReader(application, { userData: opened.userData })
+    application = restarted.application
+    page = restarted.page
+    await showLibrary(page)
+    await page.getByTestId('book-item').click()
+    await enterReading(page)
+    await expect(page.getByTestId('pdf-no-text-banner')).toBeVisible()
+    await checkPosition()
+  } finally {
+    await closeFixture(application, opened.testRoot)
+  }
+})
+
 test('browses a scanned PDF but reports that search and selection are unavailable', async () => {
   test.setTimeout(90_000)
   const { application, page, testRoot } = await openFixture(scannedPdf)
