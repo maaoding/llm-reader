@@ -68,9 +68,10 @@ function setup({ numPages = 1, hostWidth = 500, deferText = true, readPreparedOc
   const host = document.createElement('div')
   Object.defineProperty(host, 'clientWidth', { value: hostWidth })
   document.body.append(host)
-  const adapter = new PdfReaderAdapter(host, { bookId: 'render-race', readPreparedOcrPage })
+  const onRelocated = vi.fn<NonNullable<ReaderCallbacks['onRelocated']>>()
+  const adapter = new PdfReaderAdapter(host, { bookId: 'render-race', readPreparedOcrPage, onRelocated })
   adapters.push(adapter)
-  return { adapter, host, page, getOutline, finishText: () => text.resolve(content) }
+  return { adapter, host, page, getOutline, onRelocated, finishText: () => text.resolve(content) }
 }
 
 it('renders the latest zoom after text from an invalidated render arrives', async () => {
@@ -134,7 +135,21 @@ it('does not scroll or highlight after a search is dismissed during PDF renderin
   expect(host.querySelector('.pdf-temporary-highlight')).toBeNull()
 })
 
-it('locates the first painted fragment across columns and restores the original pan for a reading point', async () => {
+it.each([
+  ['', 'pdf:2:0:0', 0.82, 'pdfpos:2:0.64'],
+  ['2', 'pdf:2:1:1', 0.82, 'pdfpos:2:0.64'],
+  ['2', 'pdf:2:0:0', 0.82, 'pdfpos:2:0'], // inconsistent offset
+  ['', 'pdf:2:0:0', 0.32, 'pdfpos:2:0'], // progress on a different page
+  ['abcd', 'pdf:2:1:1', undefined, 'pdfpos:2:0.25'],
+  ['2', 'pdfpos:2:0.35', 0.82, 'pdfpos:2:0.35']
+] as const)('restores %s with reading point %s and progress %s', async (text, anchor, progress, locator) => {
+  const { adapter, page, onRelocated } = setup({ numPages: 2, deferText: false })
+  page.getTextContent.mockResolvedValue({ items: text ? [{ str: text }] : [] })
+  await adapter.open(new Uint8Array([1]), anchor, progress)
+  expect(onRelocated).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ locator, reason: 'restore' }))
+})
+
+it.each(['pdf:1:0:0', 'pdfpos:1:0.25'])('locates the first painted fragment across columns and restores the original pan for %s', async (point) => {
   const { adapter, host } = setup({ deferText: false })
   await adapter.open(new Uint8Array([1]))
   const sheet = host.querySelector<HTMLElement>('.pdf-page')!
@@ -149,9 +164,9 @@ it('locates the first painted fragment across columns and restores the original 
   expect(host.scrollTop).toBe(250)
   expect(host.scrollLeft).toBeGreaterThanOrEqual(60 + 820 - host.clientWidth)
   await adapter.goTo('pdf:1:13:17')
-  await adapter.goTo('pdf:1:0:0')
+  await adapter.goTo(point)
   expect(host.scrollLeft).toBe(60)
-  expect(host.scrollTop).toBe(100)
+  expect(host.scrollTop).toBe(point === 'pdf:1:0:0' ? 100 : 400)
   expect(rects).toHaveBeenCalledTimes(2)
 })
 

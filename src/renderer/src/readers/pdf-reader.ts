@@ -172,8 +172,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
   private resizeFrame: number | null = null
   private fitWidthButton: HTMLButtonElement | null = null
   private outlineIndex = new PdfOutlineIndex([])
-  private programmaticReason: ReaderRelocationReason | null = null
-  private programmaticScrollTop: number | null = null
+  private lastPosition: { scrollTop: number; point: PdfPositionAnchor } | null = null
   private textReturnPan: number | null = null
   private selection: ReaderSource | null = null
   private persistentHighlightAnchors: ReaderHighlightAnchor[] = []
@@ -203,7 +202,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     this.originalPosition = host.style.position
   }
 
-  async open(bytes: Uint8Array, lastLocator?: string | null): Promise<ReaderDocumentInfo> {
+  async open(bytes: Uint8Array, lastLocator?: string | null, lastProgress?: number): Promise<ReaderDocumentInfo> {
     this.resetDocument()
     const revision = this.documentRevision
     const ensureCurrent = (): void => {
@@ -306,8 +305,9 @@ export class PdfReaderAdapter implements ReaderAdapter {
 
     const [metadata, toc] = await Promise.all([this.readMetadata(), this.readOutline()])
     ensureCurrent()
+    const textAnchor = lastLocator ? parsePdfTextAnchor(lastLocator, this.pages.length) : null
     const restored = lastLocator
-      ? parsePdfTextAnchor(lastLocator, this.pages.length) ??
+      ? textAnchor ??
         parsePdfRegionAnchor(lastLocator, this.pages.length) ??
         parsePdfPositionAnchor(lastLocator, this.pages.length) ?? parseOcrTextAnchor(lastLocator, this.pages.length) ??
         parseOcrRegionAnchor(lastLocator, this.pages.length)?.[0]
@@ -316,7 +316,17 @@ export class PdfReaderAdapter implements ReaderAdapter {
     await this.renderPage(initialPage)
     ensureCurrent()
     if (restored) {
-      await this.goToWithReason(lastLocator!, 'restore')
+      // Older reading points rounded the vertical fraction to a character offset.
+      // Recover it only when the saved progress agrees with that page and offset.
+      let target = lastLocator!
+      if (textAnchor && textAnchor.start === textAnchor.end && lastProgress !== undefined) {
+        const fraction = lastProgress * this.pages.length - (initialPage - 1)
+        const length = this.pages[initialPage - 1].textModel?.rawLength ?? 0
+        if (fraction >= 0 && fraction <= 1 && Math.round(length * fraction) === textAnchor.start) {
+          target = makePdfPositionAnchor(initialPage, fraction)
+        }
+      }
+      await this.goToWithReason(target, 'restore')
       ensureCurrent()
     } else {
       this.emitRelocationForPage(initialPage, 0, 'restore')
@@ -1129,7 +1139,9 @@ export class PdfReaderAdapter implements ReaderAdapter {
   private setZoom(value: number, mode: PdfZoomMode, force = false): void {
     const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100))
     if (next === this.zoomFactor && mode === this.zoomMode && !force) return
-    const operation = this.zoomCoordinator.begin(this.currentPageAndFraction())
+    // A breakpoint may already have changed the document padding by the time
+    // ResizeObserver runs. Keep the last point unless the reader has scrolled.
+    const operation = this.zoomCoordinator.begin(this.stationaryPoint() ?? this.currentPageAndFraction())
     const pendingRenders = this.pages.flatMap((page) => page.renderPromise ? [page.renderPromise] : [])
     this.zoomFactor = next
     this.zoomMode = mode
@@ -1624,7 +1636,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
           this.host.scrollLeft += left - Math.max(24, (width - first.width) / 2)
         }
       }
-    } else if (textAnchor && this.textReturnPan !== null) {
+    } else if ((textAnchor || positionAnchor) && this.textReturnPan !== null) {
       this.host.scrollLeft = this.textReturnPan * (this.host.scrollWidth - this.host.clientWidth)
       this.textReturnPan = null
     }
@@ -1647,9 +1659,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
       this.document.defaultView.cancelAnimationFrame(this.relocationFrame)
       this.relocationFrame = null
     }
-    this.programmaticReason = reason
     this.scrollToPageFraction(pageNumber, fraction)
-    this.programmaticScrollTop = this.host.scrollTop
     this.emitRelocationForPage(pageNumber, fraction, reason)
     // Delayed scroll events at this position still belong to navigation. The
     // next actual position change in handleScroll resumes natural reading.
@@ -1678,36 +1688,28 @@ export class PdfReaderAdapter implements ReaderAdapter {
     return position
   }
 
+  private stationaryPoint(): PdfPositionAnchor | null {
+    const last = this.lastPosition
+    return last && Math.abs(this.host.scrollTop - last.scrollTop) < 1 ? last.point : null
+  }
+
   private readonly handleScroll = (): void => {
-    if (
-      this.programmaticReason &&
-      this.programmaticScrollTop !== null &&
-      Math.abs(this.host.scrollTop - this.programmaticScrollTop) < 1
-    ) return
-    if (this.programmaticReason) {
-      this.programmaticReason = null
-      this.programmaticScrollTop = null
-    }
+    if (this.stationaryPoint()) return
+    this.lastPosition = null
     this.textReturnPan = null
     if (this.relocationFrame !== null || !this.document.defaultView) return
     this.relocationFrame = this.document.defaultView.requestAnimationFrame(() => {
       this.relocationFrame = null
       const current = this.currentPageAndFraction()
-      this.emitRelocationForPage(
-        current.pageNumber,
-        current.fraction,
-        this.programmaticReason ?? 'natural'
-      )
+      this.emitRelocationForPage(current.pageNumber, current.fraction, 'natural')
     })
   }
 
   private emitRelocationForPage(pageNumber: number, fraction: number, reason: ReaderRelocationReason): void {
-    const state = this.pages[pageNumber - 1]
-    const textLength = state?.textModel?.rawLength ?? 0
-    const offset = Math.round(textLength * Math.min(1, Math.max(0, fraction)))
+    this.lastPosition = { scrollTop: this.host.scrollTop, point: { pageNumber, fraction } }
     const section = this.sectionAt(pageNumber, fraction)
     this.emitRelocation({
-      locator: makePdfTextAnchor(pageNumber, offset),
+      locator: makePdfPositionAnchor(pageNumber, fraction),
       progress: (pageNumber - 1 + fraction) / Math.max(1, this.pages.length),
       chapterProgress: section.progress,
       ...readerRelocationTitle(section.titleCopy ?? section.title),
@@ -1982,8 +1984,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     this.zoomMode = 'fit-width'
     this.outlineIndex = new PdfOutlineIndex([])
     this.selection = null
-    this.programmaticReason = null
-    this.programmaticScrollTop = null
+    this.lastPosition = null
     this.textReturnPan = null
     this.host.replaceChildren()
   }

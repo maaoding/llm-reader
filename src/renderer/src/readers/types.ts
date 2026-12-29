@@ -125,7 +125,7 @@ export function readerSelectionBackground(paperTheme: ReadingPaperTheme): string
 export interface ReaderAdapter {
   readonly format: BookFormat
 
-  open(bytes: Uint8Array, lastLocator?: string | null): Promise<ReaderDocumentInfo>
+  open(bytes: Uint8Array, lastLocator?: string | null, lastProgress?: number): Promise<ReaderDocumentInfo>
   destroy(): void
   search(query: string, signal?: AbortSignal): Promise<ReadonlyArray<ReaderSearchResult>>
   goTo(anchor: string, isCurrent?: () => boolean): Promise<void>

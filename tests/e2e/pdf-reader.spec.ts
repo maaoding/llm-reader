@@ -316,7 +316,7 @@ test('reads, searches, disables native selection, zooms and follows only interna
         }
       ).readerApi.listBooks())
       return books[0]?.lastLocator ?? null
-    }, { timeout: 10_000 }).toMatch(/^pdf:2:/u)
+    }, { timeout: 10_000 }).toMatch(/^pdfpos:2:0\.\d{1,6}$/u)
 
     const restarted = await restartReader(application, { userData })
     application = restarted.application

@@ -599,7 +599,7 @@ export default function App(): ReactNode {
             naturalPositionRef.current = { locator, progress }
             setNaturalLocator(locator)
             scheduleProgress(book.id, locator, progress)
-          } else if (reason === 'restore' && naturalPositionRef.current.locator === null) {
+          } else if (reason === 'restore' && (book.format === 'pdf' || naturalPositionRef.current.locator === null)) {
             naturalPositionRef.current = { locator, progress }
             setNaturalLocator(locator)
           }
@@ -625,7 +625,7 @@ export default function App(): ReactNode {
       const textMode = readTextReadingMode(book.id)
       await adapter.setTextMode?.(textMode)
       if (!isCurrent()) return
-      const result = await adapter.open(payload.bytes, book.lastLocator)
+      const result = await adapter.open(payload.bytes, book.lastLocator, book.progress)
       if (!isCurrent()) return
       setToc(result.toc)
       setTextReadingMode(textMode)
