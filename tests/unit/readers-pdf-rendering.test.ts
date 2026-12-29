@@ -134,6 +134,27 @@ it('does not scroll or highlight after a search is dismissed during PDF renderin
   expect(host.querySelector('.pdf-temporary-highlight')).toBeNull()
 })
 
+it('locates the first painted fragment across columns and restores the original pan for a reading point', async () => {
+  const { adapter, host } = setup({ deferText: false })
+  await adapter.open(new Uint8Array([1]))
+  const sheet = host.querySelector<HTMLElement>('.pdf-page')!
+  Object.defineProperties(host, { clientHeight: { value: 400 }, scrollWidth: { value: 1000 } })
+  Object.defineProperties(sheet, { offsetTop: { value: 200 }, offsetHeight: { value: 1200 } })
+  vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -300, 1000, 1200))
+  const createRange = document.createRange.bind(document)
+  const rects = vi.fn(() => [new DOMRect(0, 0, 0, 12), new DOMRect(740, -150, 80, 12), new DOMRect(100, -250, 90, 12)])
+  vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), { getClientRects: rects }))
+  host.scrollLeft = 60
+  await adapter.goTo('pdf:1:12:18')
+  expect(host.scrollTop).toBe(250)
+  expect(host.scrollLeft).toBeGreaterThanOrEqual(60 + 820 - host.clientWidth)
+  await adapter.goTo('pdf:1:13:17')
+  await adapter.goTo('pdf:1:0:0')
+  expect(host.scrollLeft).toBe(60)
+  expect(host.scrollTop).toBe(100)
+  expect(rects).toHaveBeenCalledTimes(2)
+})
+
 it('reuses text anchor positions and rebuilds them against the zoomed text layer', async () => {
   const { adapter, host, finishText } = setup()
   finishText()

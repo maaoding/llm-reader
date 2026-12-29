@@ -488,6 +488,57 @@ async function assertPdfCanvasPainted(page: Page, pageNumber: number): Promise<v
   await expect(canvas).toHaveCSS('visibility', 'visible')
 }
 
+test('reveals a right-column PDF hit at high zoom and restores the original pan on return', async () => {
+  const { application, page, testRoot } = await openFixture(complexLayoutPdf)
+  try {
+    await expect(page.locator('.reader-surface.is-ready')).toBeVisible({ timeout: 30_000 })
+    await resizeWorkspace(application, page, 1180, 800)
+    await page.getByTestId('reader-search-button').press('Enter')
+    const query = '必须被排除'
+    const input = page.getByTestId('reader-search-input')
+    await input.fill(query)
+    await input.press('Enter')
+    const result = page.getByTestId('reader-search-result')
+    await expect(result).toHaveCount(1)
+    await assertFitWidth(page)
+    const sheet = page.locator('.pdf-page')
+    const host = page.getByTestId('reader-host')
+    const lineWidth = () => sheet.locator('.pdf-text-layer span').filter({ hasText: query })
+      .evaluate((line) => line.getBoundingClientRect().width)
+    await expect(sheet).toHaveAttribute('aria-busy', 'false')
+    const fitWidth = await lineWidth()
+    const zoom = page.getByRole('button', { name: '放大', exact: true })
+    for (let i = 0; i < 6; i++) await zoom.press('Enter')
+    await expect(page.getByTestId('pdf-zoom-value')).toHaveText('190%')
+    await expect(sheet).toHaveAttribute('aria-busy', 'false')
+    expect(await lineWidth() / fitWidth).toBeCloseTo(1.9, 1)
+
+    const origin = await host.evaluate(async (area) => {
+      area.scrollLeft = 24
+      area.scrollTop = area.scrollHeight - area.clientHeight
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+      return { left: area.scrollLeft, top: area.scrollTop }
+    })
+    await result.press('Enter')
+    await expect.poll(() => host.evaluate((area) => {
+      const range = CSS.highlights.get('llm-reader-pdf-temporary')?.values().next().value
+      if (!(range instanceof Range)) return ''
+      const hit = range.getBoundingClientRect()
+      const bounds = area.getBoundingClientRect()
+      const tools = area.querySelector('.pdf-toolbar')!.getBoundingClientRect()
+      return hit.left >= bounds.left && hit.right <= bounds.left + area.clientWidth &&
+        hit.top >= tools.bottom && hit.bottom <= bounds.top + area.clientHeight &&
+        tools.left >= bounds.left && tools.right <= bounds.left + area.clientWidth ? range.toString() : ''
+    })).toBe(query)
+    await page.getByTestId('reader-return-button').press('Enter')
+    await expect.poll(() => host.evaluate((area, before) => Math.max(
+      Math.abs(area.scrollLeft - before.left), Math.abs(area.scrollTop - before.top)
+    ), origin)).toBeLessThan(5)
+  } finally {
+    await closeFixture(application, testRoot)
+  }
+})
+
 test('disables native PDF selection and supports editable single-page region selections', async () => {
   test.setTimeout(180_000)
   const opened = await openFixture(complexLayoutPdf)

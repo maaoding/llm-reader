@@ -31,6 +31,7 @@ import {
   parsePdfTextAnchor,
   type PdfRegionAnchor,
   type PdfRegionTextItem,
+  type PdfTextAnchor,
   type PdfTextModel
 } from './pdf-text'
 import {
@@ -173,6 +174,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
   private outlineIndex = new PdfOutlineIndex([])
   private programmaticReason: ReaderRelocationReason | null = null
   private programmaticScrollTop: number | null = null
+  private textReturnPan: number | null = null
   private selection: ReaderSource | null = null
   private persistentHighlightAnchors: ReaderHighlightAnchor[] = []
   private temporaryHighlightRegistry: HighlightRegistry | null = null
@@ -253,7 +255,9 @@ export class PdfReaderAdapter implements ReaderAdapter {
     const highlightStyle = this.document.createElement('style')
     highlightStyle.textContent = this.highlightStylesCss()
     this.highlightStyleElement = highlightStyle
-    const toolbar = this.createToolbar()
+    const toolbar = this.document.createElement('div')
+    toolbar.className = 'pdf-toolbar-dock'
+    toolbar.append(this.createToolbar())
     const documentElement = this.document.createElement('div')
     documentElement.className = 'pdf-document'
     documentElement.setAttribute('role', 'document')
@@ -1328,6 +1332,8 @@ export class PdfReaderAdapter implements ReaderAdapter {
       if (!isCurrent()) return
       state.textModel ??= createPdfTextModel(textContent.items.filter((item) => 'str' in item))
       if (!this.pdfjs) throw new Error(copy('reader.pdfOpenFailed'))
+      // PDF.js positions runs by percentage but supplies font heights in PDF units.
+      state.textLayerElement.style.setProperty('--pdf-page-scale', String(viewport.scale * (viewport.userUnit ?? 1)))
       const textLayer = new this.pdfjs.TextLayer({
         textContentSource: textContent,
         container: state.textLayerElement,
@@ -1598,9 +1604,30 @@ export class PdfReaderAdapter implements ReaderAdapter {
     if (isCurrent && !isCurrent()) return
     const page = this.pages[pageNumber - 1]
     const pageLength = page.textModel?.rawLength ?? 0
-    const fraction = positionAnchor?.fraction ??
+    let fraction = positionAnchor?.fraction ??
       regionAnchor?.top ??
       (pageLength > 0 ? (textAnchor?.start ?? 0) / pageLength : 0)
+    // Reading points encode a page fraction. Text ranges follow extraction
+    // order, which can jump back to the top at each column boundary.
+    if (textAnchor && textAnchor.end > textAnchor.start) {
+      const range = this.renderedTextRange(page, textAnchor)
+      const first = range && Array.from(range.getClientRects()).find((rect) => rect.width > 0 && rect.height > 0)
+      if (first) {
+        const bounds = page.element.getBoundingClientRect()
+        if (bounds.height > 0) fraction = Math.min(1, Math.max(0, (first.top - bounds.top) / bounds.height))
+        const width = this.host.clientWidth
+        const overflow = this.host.scrollWidth - width
+        const left = first.left - this.host.getBoundingClientRect().left
+        if (overflow > 0 && (left < 0 || left + first.width > width)) {
+          // Keep the original pan across successive hits, even if the pane resizes.
+          this.textReturnPan ??= this.host.scrollLeft / overflow
+          this.host.scrollLeft += left - Math.max(24, (width - first.width) / 2)
+        }
+      }
+    } else if (textAnchor && this.textReturnPan !== null) {
+      this.host.scrollLeft = this.textReturnPan * (this.host.scrollWidth - this.host.clientWidth)
+      this.textReturnPan = null
+    }
     this.relocateProgrammatically(pageNumber, fraction, reason)
     if (ocrRegion && this.panable) {
       const host = this.host.getBoundingClientRect()
@@ -1661,6 +1688,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
       this.programmaticReason = null
       this.programmaticScrollTop = null
     }
+    this.textReturnPan = null
     if (this.relocationFrame !== null || !this.document.defaultView) return
     this.relocationFrame = this.document.defaultView.requestAnimationFrame(() => {
       this.relocationFrame = null
@@ -1789,8 +1817,12 @@ export class PdfReaderAdapter implements ReaderAdapter {
     const state = this.pages[parsed.pageNumber - 1]
     if (!state || (state.textModel && parsed.end > state.textModel.rawLength)) return null
     if (state.layerScale === null) await this.renderPage(parsed.pageNumber)
-    if (state.layerScale === null || this.pages[parsed.pageNumber - 1] !== state) return null
-    if (parsed.end > (state.textModel?.rawLength ?? 0)) return null
+    if (this.pages[parsed.pageNumber - 1] !== state) return null
+    return this.renderedTextRange(state, parsed)
+  }
+
+  private renderedTextRange(state: PdfPageState, parsed: PdfTextAnchor): Range | null {
+    if (state.layerScale === null || parsed.end > (state.textModel?.rawLength ?? 0)) return null
     const start = this.domPointForOffset(state, parsed.start)
     const end = this.domPointForOffset(state, parsed.end)
     if (!start || !end) return null
@@ -1952,6 +1984,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     this.selection = null
     this.programmaticReason = null
     this.programmaticScrollTop = null
+    this.textReturnPan = null
     this.host.replaceChildren()
   }
 }

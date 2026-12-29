@@ -1610,6 +1610,8 @@ button:disabled {
 }
 
 .pdf-reader {
+  width: max-content;
+  min-width: 100%;
   min-height: 100%;
   color: var(--reader-ink);
   background: var(--reader-frame);
@@ -1629,15 +1631,24 @@ button:disabled {
   cursor: grabbing;
 }
 
-.pdf-toolbar {
+/* 以滚动视口的中线为锚点，平移放大的页面时工具栏仍留在原处。 */
+.pdf-toolbar-dock {
   position: sticky;
   z-index: 12;
   top: 10px;
+  left: 50%;
+  width: 0;
   display: flex;
+  justify-content: center;
+}
+
+.pdf-toolbar {
+  display: flex;
+  flex: none;
   width: max-content;
   align-items: center;
   gap: 4px;
-  margin: 0 auto -34px;
+  margin: 0 0 -34px;
   padding: 4px;
   color: var(--reader-ink-soft);
   background: color-mix(in srgb, var(--reader-header) 94%, transparent);
@@ -1787,7 +1798,7 @@ button:disabled {
 
 .pdf-text-layer {
   --min-font-size: 1;
-  --text-scale-factor: 1;
+  --text-scale-factor: calc(var(--pdf-page-scale, 1) * var(--min-font-size));
   z-index: 2;
   overflow: hidden;
   line-height: 1;
@@ -1812,7 +1823,7 @@ button:disabled {
   z-index: 1;
   --font-height: 0;
   font-size: calc(var(--font-height) * var(--text-scale-factor));
-  transform: rotate(var(--rotate)) scaleX(var(--scale-x));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
 }
 
 .pdf-link-layer {
