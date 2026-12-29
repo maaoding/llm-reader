@@ -203,8 +203,11 @@ export function TranslationPanel({ book, profiles, viewingPage, onPrepare, onCon
         </> : <>
           <Select aria-label={copy('translation.action')} value={mode} disabled={loading}
             onChange={(event) => setMode(event.target.value as TranslationMode)}>
-            {(['remaining', 'failed', 'selected', 'all'] as const).map((option) => <option value={option} key={option}
-              disabled={!counts[option]}>{copy(`translation.${option}`, { count: counts[option] })}</option>)}
+            {/* Chromium clones the selected option into <selectedcontent>. Refresh its label without replacing the select. */}
+            {(['remaining', 'failed', 'selected', 'all'] as const).map((option) => <option value={option}
+              key={`${option}:${counts[option]}:${uiLanguage}`} disabled={!counts[option]}>
+              {copy(`translation.${option}`, { count: counts[option] })}
+            </option>)}
           </Select>
           {profile && providerIsConfigured(profile)
             ? <button type="button" className="primary-button" disabled={!counts[mode] || loading}
