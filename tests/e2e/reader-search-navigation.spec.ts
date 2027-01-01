@@ -95,6 +95,7 @@ test('Ctrl+F searches EPUB, highlights navigation, preserves natural position an
     await page.getByTestId('reader-return-button').click()
     await expect(navigation).toBeHidden()
     await expect.poll(() => currentChapter(page)).toBe('第一章')
+    await expect(page.getByTestId('reader-host').locator('.epub-container')).toBeFocused()
 
     const sameFragment = await activateEpubLink(page, 'same-fragment')
     expect(sameFragment).toEqual({
@@ -444,6 +445,9 @@ test('caps literal TXT search results and refreshes queries across themes and sc
         await mkdir(visualDirectory, { recursive: true })
         await page.screenshot({ path: join(visualDirectory, `reader-search-${theme}-${width}x${height}-${scale}.png`) })
       }
+      await page.getByTestId('reader-return-button').press('Enter')
+      await expect(page.getByTestId('reader-return-button')).toBeHidden()
+      await expect(page.getByTestId('reader-host')).toBeFocused()
     }
   } finally {
     await cleanupE2eWorkspace(application, workspace.root)

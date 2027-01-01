@@ -534,6 +534,9 @@ test('reveals a right-column PDF hit at high zoom and restores the original pan 
     await expect.poll(() => host.evaluate((area, before) => Math.max(
       Math.abs(area.scrollLeft - before.left), Math.abs(area.scrollTop - before.top)
     ), origin)).toBeLessThan(5)
+    await expect(host).toBeFocused()
+    await page.keyboard.press('PageUp')
+    await expect.poll(() => host.evaluate((area) => area.scrollTop)).toBeLessThan(origin.top - 100)
   } finally {
     await closeFixture(application, testRoot)
   }

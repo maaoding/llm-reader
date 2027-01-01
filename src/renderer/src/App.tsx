@@ -1248,7 +1248,7 @@ export default function App(): ReactNode {
     }
   }, [clearNavigationHighlight, compactWindow, dismissResult, focusReadingArea, pushToast])
 
-  const returnToReading = useCallback(async (): Promise<void> => {
+  const returnToReading = useCallback(async (trigger: HTMLButtonElement): Promise<void> => {
     const target = naturalPositionRef.current.locator
     const adapter = adapterRef.current
     if (!target || !adapter) return
@@ -1258,6 +1258,9 @@ export default function App(): ReactNode {
       setTranslationPane((current) => current && 'page')
       const chapter = naturalChapterRef.current
       chapterTitleOverrideRef.current = chapter?.title ?? null
+      // The return control disappears on relocation. Move focus before the
+      // async jump so its completion cannot steal focus from a later action.
+      if (document.activeElement === trigger) focusReadingArea()
       await adapter.goTo(target)
       if (adapterRef.current !== adapter) return
       if (compactWindow) setLeftPanelOpen(false)
@@ -1266,7 +1269,7 @@ export default function App(): ReactNode {
     } catch (error) {
       pushToast(readableError(error, copy('reader.navigateChapterFailed')), 'error')
     }
-  }, [clearNavigationHighlight, compactWindow, dismissResult, pushToast])
+  }, [clearNavigationHighlight, compactWindow, dismissResult, focusReadingArea, pushToast])
 
   const saveSelectionHighlight = async (): Promise<void> => {
     if (!selection || isPdfImageRegion(selection) || !activeBook) return
@@ -1926,7 +1929,7 @@ export default function App(): ReactNode {
           {fullscreenReading && <button className="reader-rail-button" data-testid="reader-assistant-window" type="button"
             aria-label={copy('assistant.windowOpen')} title={copy('assistant.windowOpen')} onClick={() => void openAssistant('window')}><MessageSquareText size={19} /></button>}
         </div>
-        <button className="reader-rail-button reader-return" data-testid="reader-return-button" type="button" aria-label={copy('reader.returnToReading')} title={copy('reader.returnToReading')} hidden={bookState !== 'ready' || !naturalLocator || currentLocator === naturalLocator} onClick={() => void returnToReading()}><Undo2 size={19} /></button>
+        <button className="reader-rail-button reader-return" data-testid="reader-return-button" type="button" aria-label={copy('reader.returnToReading')} title={copy('reader.returnToReading')} hidden={bookState !== 'ready' || !naturalLocator || currentLocator === naturalLocator} onClick={(event) => void returnToReading(event.currentTarget)}><Undo2 size={19} /></button>
       </nav>}
 
       <main className="reader-column" inert={page !== 'reading'} data-current-chapter-title={currentChapterTitle}>
