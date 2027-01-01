@@ -955,6 +955,14 @@ test('keeps a reading point inside a scanned page across a narrow resize and res
       await expect(page.getByTestId('reader-return-button')).toBeHidden()
       expect(await locator()).toBe(saved)
     }
+    // Docking the contents changes the number of lines in the OCR notice.
+    // The browser must not treat its reflow as a new reading position.
+    const contents = page.getByTestId('reader-contents-button')
+    for (const pressed of ['true', 'false']) {
+      await contents.press('Enter')
+      await expect(contents).toHaveAttribute('aria-pressed', pressed)
+      await checkPosition()
+    }
     await resizeWorkspace(application, page, 940, 600)
     await checkPosition()
     await expect(page.getByTestId('pdf-no-text-banner')).not.toBeInViewport()

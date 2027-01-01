@@ -1592,6 +1592,12 @@ button:disabled {
   scrollbar-gutter: stable;
 }
 
+/* The PDF reader preserves its own reading line. Browser anchoring during
+   an OCR notice reflow would turn a layout change into a user scroll. */
+.reader-host:has(> .pdf-reader) {
+  overflow-anchor: none;
+}
+
 .reader-host:focus-visible,
 .reader-host > .epub-container:focus-visible {
   outline: 2px solid var(--focus-ring);
