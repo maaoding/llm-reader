@@ -149,6 +149,28 @@ it.each([
   expect(onRelocated).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ locator, reason: 'restore' }))
 })
 
+it('keeps the last scroll before a PDF jump even when its animation frame is still pending', async () => {
+  const { adapter, host, onRelocated } = setup({ deferText: false })
+  await adapter.open(new Uint8Array([1]))
+  const sheet = host.querySelector<HTMLElement>('.pdf-page')!
+  Object.defineProperty(host, 'clientHeight', { value: 400 })
+  Object.defineProperty(sheet, 'offsetHeight', { value: 1000 })
+  vi.spyOn(sheet, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -host.scrollTop, 500, 1000))
+  onRelocated.mockClear()
+  host.scrollTop = 500
+  host.dispatchEvent(new Event('scroll'))
+  await adapter.goTo('pdfpos:1:0.2')
+  expect(host.scrollTop).toBe(100)
+  host.dispatchEvent(new Event('scroll'))
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  expect(onRelocated.mock.calls.map(([{ reason, locator }]) => [reason, locator])).toEqual([
+    ['natural', 'pdfpos:1:0.6'],
+    ['navigation', 'pdfpos:1:0.2']
+  ])
+  await adapter.goTo(onRelocated.mock.calls[0][0].locator)
+  expect(host.scrollTop).toBe(500)
+})
+
 it.each(['pdf:1:0:0', 'pdfpos:1:0.25'])('locates the first painted fragment across columns and restores the original pan for %s', async (point) => {
   const { adapter, host } = setup({ deferText: false })
   await adapter.open(new Uint8Array([1]))

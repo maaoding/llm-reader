@@ -1628,6 +1628,9 @@ export class PdfReaderAdapter implements ReaderAdapter {
     if (!pageNumber) throw new Error(copy('reader.pdfInvalidAnchor'))
     await this.renderPage(pageNumber)
     if (isCurrent && !isCurrent()) return
+    // A jump can run in the same frame as the last scroll. Report the reading
+    // point before the jump moves the viewport and cancels the scroll callback.
+    if (reason === 'navigation' && this.relocationFrame !== null) this.reportNaturalPosition()
     const page = this.pages[pageNumber - 1]
     const pageLength = page.textModel?.rawLength ?? 0
     let fraction = positionAnchor?.fraction ??
@@ -1714,9 +1717,13 @@ export class PdfReaderAdapter implements ReaderAdapter {
     if (this.relocationFrame !== null || !this.document.defaultView) return
     this.relocationFrame = this.document.defaultView.requestAnimationFrame(() => {
       this.relocationFrame = null
-      const current = this.currentPageAndFraction()
-      this.emitRelocationForPage(current.pageNumber, current.fraction, 'natural')
+      this.reportNaturalPosition()
     })
+  }
+
+  private reportNaturalPosition(): void {
+    const current = this.currentPageAndFraction()
+    this.emitRelocationForPage(current.pageNumber, current.fraction, 'natural')
   }
 
   private emitRelocationForPage(pageNumber: number, fraction: number, reason: ReaderRelocationReason): void {

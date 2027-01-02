@@ -530,7 +530,14 @@ test('reveals a right-column PDF hit at high zoom and restores the original pan 
         hit.top >= tools.bottom && hit.bottom <= bounds.top + area.clientHeight &&
         tools.left >= bounds.left && tools.right <= bounds.left + area.clientWidth ? range.toString() : ''
     })).toBe(query)
-    await page.getByTestId('reader-return-button').press('Enter')
+    // The PDF highlight can be painted before React exposes the return control.
+    // Pressing Enter on a still hidden button can activate the search result again.
+    const returnButton = page.getByTestId('reader-return-button')
+    await expect(returnButton).toBeVisible()
+    await returnButton.focus()
+    await expect(returnButton).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(returnButton).toBeHidden()
     await expect.poll(() => host.evaluate((area, before) => Math.max(
       Math.abs(area.scrollLeft - before.left), Math.abs(area.scrollTop - before.top)
     ), origin)).toBeLessThan(5)
