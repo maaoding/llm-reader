@@ -167,6 +167,40 @@ it('keeps paragraph order after resizing and switches reading modes at page 8 be
   expect(start).not.toHaveBeenCalled()
 })
 
+it('keeps the reading point while one language is hidden and follows a later manual scroll', async () => {
+  saved.rows = [completed(0)]
+  const view = render(panel())
+  await open()
+  const body = view.container.querySelector<HTMLElement>('.translation-body')!
+  const article = screen.getByRole('article')
+  Object.defineProperties(body, { clientHeight: { value: 300 }, scrollHeight: { value: 2200 } })
+  // Without the bilingual indent the translated text takes only 800px.
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const sourceHeight = article.querySelector('.translation-text:not(.is-result)') ? 1000 : 0
+    const translationHeight = sourceHeight ? 1000 : 800
+    const top = 50 - body.scrollTop
+    if (this === body) return new DOMRect(0, 50, 400, 300)
+    if (this === article) return new DOMRect(0, top, 400, sourceHeight + translationHeight)
+    if (this.classList.contains('is-result')) return new DOMRect(0, top + sourceHeight, 400, translationHeight)
+    return new DOMRect(0, top, 400, sourceHeight)
+  })
+  try {
+    body.scrollTop = 1300
+    fireEvent.click(screen.getByRole('button', { name: '原文' }))
+    expect(body.scrollTop).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: '双语' }))
+    expect(body.scrollTop).toBe(1300)
+    fireEvent.click(screen.getByRole('button', { name: '译文' }))
+    expect(body.scrollTop).toBe(240)
+    body.scrollTop = 400
+    fireEvent.click(screen.getByRole('button', { name: '双语' }))
+    expect(body.scrollTop).toBe(1500)
+    expect(document.activeElement).toBe(article)
+  } finally {
+    bounds.mockRestore()
+  }
+})
+
 it('edits and removes glossary entries locally and explicitly requests only checked outdated rows', async () => {
   saved.rows = [0, 1].map((i) => ({ ...completed(i), outdated: true }))
   render(panel())

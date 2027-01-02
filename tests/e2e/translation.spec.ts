@@ -39,10 +39,14 @@ test('prepares 18 OCR pages, explicitly translates only pages 4–8 and returns 
       if (Array.isArray(user)) {
         images++
         content = 'Source ' + images + (images === 8 ? '. Domination remains. Last reference.' : '. A ruler may interfere.')
+        if (images === 6) content += ' Water levels were measured every fifteen minutes.'.repeat(48)
       } else if (typeof user === 'string' && user.startsWith('{')) {
         const input = JSON.parse(user)
         sent.push(input)
-        content = JSON.stringify({ id: input.id, translation: '段落译文 ' + sent.length + (input.terms.length ? ' · 支配' : '') })
+        const translation = input.id === 'ocr-p6-text'
+          ? Array.from({ length: 48 }, (_, i) => '第' + (i + 1) + '号站每隔十五分钟测量一次水位。').join('')
+          : '段落译文 ' + sent.length + (input.terms.length ? ' · 支配' : '')
+        content = JSON.stringify({ id: input.id, translation })
       }
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ model: 'actual-translation', choices: [{ message: { content }, finish_reason: 'stop' }] }))
@@ -105,6 +109,34 @@ test('prepares 18 OCR pages, explicitly translates only pages 4–8 and returns 
     const natural = () => page.evaluate(async () => (await window.readerApi.listBooks())[0].lastLocator)
     const before = await natural()
     await setSearchProfile(application, page, ['dark', 940, 600, 125])
+    // OCR can supply one very tall passage per page. A visible article
+    // alone does not prove that the sentence being read has stayed in view.
+    const sixth = panel.locator('[data-unit="ocr-p6-text"]')
+    const sentenceY = (align = false) => sixth.locator('.is-result').evaluate((text, place) => {
+      const body = text.closest('.translation-body')!
+      const range = document.createRange()
+      const start = text.textContent!.indexOf('第24号站')
+      range.setStart(text.firstChild!, start)
+      range.setEnd(text.firstChild!, start + 1)
+      const top = () => range.getBoundingClientRect().top - body.getBoundingClientRect().top
+      if (place) body.scrollTop += top() - 60
+      return top()
+    }, align)
+    const originalY = await sentenceY(true)
+    expect(Math.abs(originalY - 60)).toBeLessThan(2)
+    await panel.getByRole('button', { name: '术语表', exact: true }).press('Enter')
+    await expect(panel.getByLabel('原词')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(sixth).toBeFocused()
+    expect(Math.abs(await sentenceY() - originalY)).toBeLessThan(2)
+    await panel.getByRole('button', { name: '译文', exact: true }).press('Enter')
+    await expect(sixth.locator('.translation-text')).toHaveCount(1)
+    // The translation loses its bilingual indent and may wrap differently.
+    expect(Math.abs(await sentenceY() - originalY)).toBeLessThan(50)
+    await panel.getByRole('button', { name: '双语', exact: true }).press('Enter')
+    await expect(sixth.locator('.translation-text')).toHaveCount(2)
+    expect(Math.abs(await sentenceY() - originalY)).toBeLessThan(2)
+
     const last = panel.getByRole('article').last()
     await last.scrollIntoViewIfNeeded()
     for (const mode of ['原文', '译文', '双语']) {

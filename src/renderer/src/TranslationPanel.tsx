@@ -9,6 +9,25 @@ import { useTranslation } from './use-translation'
 
 type Display = 'original' | 'translated' | 'bilingual'
 type Pane = 'setup' | 'reading' | 'glossary'
+interface ReadingPoint {
+  id: string
+  top: number
+  text?: { translated: boolean; fraction: number }
+}
+
+function readingLine(row: HTMLElement, point: ReadingPoint, viewportHeight: number): number {
+  if (point.text) {
+    const selector = point.text.translated ? '.translation-text.is-result' : '.translation-text:not(.is-result)'
+    const rect = row.querySelector(selector)?.getBoundingClientRect()
+    // Do not assume source and translation lines correspond. Keep the saved
+    // point for the reverse switch if the user hasn't scrolled in between.
+    return rect ? rect.top + rect.height * point.text.fraction : row.getBoundingClientRect().top
+  }
+  const rect = row.getBoundingClientRect()
+  // A different display mode can remove the details below a long passage.
+  return point.top < viewportHeight && point.top > -rect.height ? rect.top - point.top : rect.top
+}
+
 interface Props {
   book: BookRecord
   profiles: ProviderOverview
@@ -63,7 +82,7 @@ export function TranslationPanel({ book, profiles, viewingPage, onPrepare, onCon
   const panel = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
-  const position = useRef<string | undefined>(undefined)
+  const position = useRef<ReadingPoint | undefined>(undefined)
   const restoredTop = useRef<number | undefined>(undefined)
   const pdf = book.format === 'pdf'
   const profile = profiles.profiles.find((item) => item.id === profileId)
@@ -75,29 +94,43 @@ export function TranslationPanel({ book, profiles, viewingPage, onPrepare, onCon
     failed: rows.filter((row) => row.failed).length, selected: selected.length }
   const mixed = rows.some(({ result }) => result && (result.profileId !== profileId || result.requestedModel !== profile?.model))
   const reading = pane === 'reading' && !preview
-  function remember() {
+  const remember = useCallback((pageUnit?: string) => {
     const area = body.current
     if (!area) return
     const { top, bottom } = area.getBoundingClientRect()
     const units = Array.from(area.querySelectorAll<HTMLElement>('[data-unit]'))
     // The last row often cannot align with the top edge. Repeated mode switches
     // must not walk backwards by picking the preceding, partly visible row.
-    if (position.current && restoredTop.current === area.scrollTop) {
-      const saved = units.find((unit) => unit.dataset.unit === position.current)?.getBoundingClientRect()
+    const previous = position.current
+    if (!pageUnit && previous && restoredTop.current === area.scrollTop) {
+      const saved = units.find((unit) => unit.dataset.unit === previous.id)?.getBoundingClientRect()
       if (saved && saved.top < bottom && saved.bottom > top) return
     }
     const atEnd = area.scrollTop > 0 && area.scrollHeight - area.scrollTop - area.clientHeight < 2
-    const first = atEnd ? units.at(-1) : units.find((unit) => unit.getBoundingClientRect().bottom > top + 1)
-    position.current = first?.dataset.unit
-  }
+    const row = pageUnit ? units.find((unit) => unit.dataset.unit === pageUnit)
+      : atEnd ? units.at(-1) : units.find((unit) => unit.getBoundingClientRect().bottom > top + 1)
+    if (!row?.dataset.unit) { position.current = undefined; return }
+    const point: ReadingPoint = { id: row.dataset.unit, top: row.getBoundingClientRect().top - top }
+    // A single OCR unit can span many screens. Anchor inside the visible
+    // language, since hiding the other language changes its offset in the row.
+    for (const text of row.querySelectorAll('.translation-text')) {
+      const rect = text.getBoundingClientRect()
+      if (rect.top <= top && rect.bottom > top) {
+        point.text = { translated: text.classList.contains('is-result'), fraction: (top - rect.top) / rect.height }
+        break
+      }
+    }
+    position.current = point
+  }, [])
   useLayoutEffect(() => {
     if (viewingPage) { returnButton.current?.focus({ preventScroll: true }); return }
     const area = body.current
     if (!area) return
-    const row = reading && position.current && Array.from(area.querySelectorAll<HTMLElement>('[data-unit]'))
-      .find((element) => element.dataset.unit === position.current)
-    if (row) {
-      area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top
+    const point = reading && position.current
+    const row = point && Array.from(area.querySelectorAll<HTMLElement>('[data-unit]'))
+      .find((element) => element.dataset.unit === point.id)
+    if (point && row) {
+      area.scrollTop += readingLine(row, point, area.clientHeight) - area.getBoundingClientRect().top
       restoredTop.current = area.scrollTop
       row.focus({ preventScroll: true })
     } else {
@@ -107,9 +140,9 @@ export function TranslationPanel({ book, profiles, viewingPage, onPrepare, onCon
   }, [display, reading, pane, viewingPage, preview])
 
   const visitPage = useCallback((row: TranslationRow) => {
-    position.current = row.id
+    remember(row.id)
     if (row.page) onPage(row.page)
-  }, [onPage])
+  }, [onPage, remember])
   const toggle = useCallback((id: string) => {
     const ids = checked.includes(id) ? checked.filter((entry) => entry !== id) : [...checked, id]
     setChecked(ids)
